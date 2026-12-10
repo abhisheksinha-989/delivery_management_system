@@ -5,60 +5,48 @@ from fastapi import FastAPI, HTTPException,status
 from scalar_fastapi import get_scalar_api_reference
 
 from app.schemas import ShipmentRead,ShipmentCreate,ShipmentUpdate,ShipmentStatus
+from app.database import Database
 
 app = FastAPI()
 
-# Shipments datastore as dict
-shipments = {
-    12701: { "weight": 0.6, "content": "glassware", "status": "placed", "destination": 11201 },
-    12702: { "weight": 1.2, "content": "ceramic plates", "status": "shipped", "destination": 11345 },
-    12703: { "weight": 0.35, "content": "cutlery set", "status": "pending", "destination": 11432 },
-    12704: { "weight": 2.8, "content": "cast iron pan", "status": "delivered", "destination": 11567 },
-    12705: { "weight": 0.9, "content": "wine glasses", "status": "processing", "destination": 11689 },
-    12706: { "weight": 1.5, "content": "serving bowls", "status": "returned", "destination": 11754 },
-    12707: { "weight": 0.45, "content": "tea cups", "status": "placed", "destination": 11823 }
-}
+db = Database()
 
 # Read a shipment by id
 @app.get('/shipment', response_model=ShipmentRead)
 def get_shipment(id: int):
     # Check for shipment with given id
-    if id not in shipments:
+    shipment = db.get(id)
+    
+    if shipment is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Given id doesn't exist!"
         )
-    return shipments[id]
+    return shipment
 
 # Create a new shipment with content and weight
 @app.post('/shipment')
 def submit_shipment(shipment: ShipmentCreate) -> dict[str, Any]:
     # Create and assign shipment a new id
-    new_id = max(shipments.keys()) + 1
-    # Add to shipments dict
-    shipments[new_id] = {
-        "content": shipment.content,
-        "weight": shipment.weight,
-        "status": "placed",
-        "destination": shipment.destination
-    }
-    # Return id for later use
+    new_id = db.create(shipment)
     return {"id": new_id}
-
-
 
 ## Update fields of a shipment
 @app.patch("/shipment", response_model=ShipmentRead)
-def update_shipment(id: int, body: ShipmentUpdate):
+def update_shipment(id: int, shipment: ShipmentUpdate):
     # Update the provided fields
-    shipments[id].update(body)
-    return shipments[id]
+    if db.get(id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Given id doesn't exist!",
+        )
+    return db.update(id, shipment)
 
 ## Delete a shipment by id
 @app.delete("/shipment")
 def delete_shipment(id: int):
     # Remove from datastore
-    shipments.pop(id)
+    db.delete(id)
     return {"detail": f"Shipment with id #{id} is deleted!"}
 
 # Scalar API Documentation    
