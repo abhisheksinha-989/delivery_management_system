@@ -1,11 +1,8 @@
-from pydantic import BaseModel, Field
-from enum import Enum
+from datetime import datetime
 
-class ShipmentStatus(str, Enum):
-    placed = "placed"
-    in_transit = "in_transit"
-    out_for_delivery = "out_for_delivery"
-    delivered = "delivered"
+from pydantic import AwareDatetime, BaseModel, Field
+from app.database.models import ShipmentStatus
+
 
 class BaseShipment(BaseModel):
     content: str
@@ -14,9 +11,11 @@ class BaseShipment(BaseModel):
 
 class ShipmentRead(BaseShipment):
     status: ShipmentStatus
+    estimated_delivery: datetime
     
 class ShipmentCreate(BaseShipment):
     pass
     
 class ShipmentUpdate(BaseModel):
-    status: ShipmentStatus
+    status: ShipmentStatus | None = Field(default=None)
+    estimated_delivery: AwareDatetime | None = Field(default=None)
