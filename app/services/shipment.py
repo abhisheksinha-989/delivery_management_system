@@ -8,6 +8,7 @@ from app.database.models import Shipment, ShipmentStatus
 
 class ShipmentService:
     def __init__(self, session: AsyncSession):
+        # Get database session to perform database operations
         self.session = session
 
     async def get(self, id: int) -> Shipment | None:

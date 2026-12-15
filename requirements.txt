@@ -3,3 +3,4 @@ scalar-fastapi
 sqlmodel
 sqlalchemy[asyncio]
 asyncpg
+passlib[bcrypt]
