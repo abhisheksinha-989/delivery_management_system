@@ -23,5 +23,5 @@ class Seller(SQLModel, table=True):
     
     id: int = Field(default=None, primary_key=True)
     name: str
-    email: EmailStr
+    email: EmailStr = Field(unique=True, index=True)
     password_hash: str

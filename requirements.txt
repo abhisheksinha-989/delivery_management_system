@@ -4,3 +4,5 @@ sqlmodel
 sqlalchemy[asyncio]
 asyncpg
 passlib[bcrypt]
+pyjwt
+types-passlib

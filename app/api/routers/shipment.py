@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, status
 
-from app.api.schemas.dependencies import ServiceDep
+from app.api.schemas.dependencies import SellerDep, ServiceDep
 from app.api.schemas.shipment import ShipmentCreate, ShipmentRead, ShipmentUpdate
 from app.database.models import Shipment
 
@@ -16,7 +16,7 @@ def not_found() -> HTTPException:
 
 ##### Read a shipment by id
 @router.get("/", response_model=Shipment)
-async def get_shipment(id: int, service: ServiceDep):
+async def get_shipment(id: int, _: SellerDep, service: ServiceDep):
     shipment = await service.get(id)
     if shipment is None:
         raise not_found()
@@ -25,7 +25,7 @@ async def get_shipment(id: int, service: ServiceDep):
 
 #### Create a new shipment with content and weight
 @router.post("/")
-async def submit_shipment(shipment: ShipmentCreate, service: ServiceDep) -> Shipment:
+async def submit_shipment(seller: SellerDep, shipment: ShipmentCreate, service: ServiceDep) -> Shipment:
     return await service.add(shipment)
 
 

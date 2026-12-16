@@ -11,14 +11,12 @@ async def lifespan_handler(app: FastAPI):
     await create_db_tables()
     yield
 
-
 app = FastAPI(
     # Server start/stop listener
     lifespan=lifespan_handler,
 )
 
 app.include_router(master_router)
-
 
 @app.get("/scalar", include_in_schema=False)
 def get_scalar_docs():
