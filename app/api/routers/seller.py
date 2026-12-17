@@ -5,9 +5,10 @@ from fastapi.security import OAuth2PasswordRequestForm
 
 from app.core.security import oauth2_scheme
 
-from app.api.schemas.dependencies import SellerServiceDep, SessionDep
+from app.api.schemas.dependencies import SellerServiceDep, SessionDep, get_access_token
 from app.api.schemas.seller import SellerCreate, SellerRead
 from app.database.models import Seller
+from app.database.redis import add_jti_to_blacklist
 from app.utils import decode_access_token
 
 from app.api.schemas.dependencies import SellerServiceDep, SellerDep
@@ -33,6 +34,11 @@ async def login_seller(
         "token_type": "bearer",
     }
 
-@router.get("/dashboard", response_model=SellerRead)
-async def get_dashboard(seller: SellerDep):
-    return seller
+
+# Logout the seller
+@router.get("/logout")
+async def logout_seller(token_data: Annotated[dict, Depends(get_access_token)]):
+    await add_jti_to_blacklist(token_data["jti"])
+    return {
+        "detail": "Successfully logged out."
+    }

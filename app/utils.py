@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, UTC
+from uuid import uuid4
 
 from fastapi import HTTPException
 import jwt
@@ -12,6 +13,7 @@ def generate_access_token(
     return jwt.encode(
             payload={
                 **data,
+                "jti": str(uuid4()),
                 "exp": datetime.now(UTC) + expiry,
             },
             algorithm=security_settings.JWT_ALGORITHM,
