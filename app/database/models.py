@@ -43,7 +43,7 @@ class Seller(SQLModel, table=True):
             )
         )
     name: str
-    
+    address: int
     email: EmailStr = Field(unique=True, index=True)
     password_hash: str
     

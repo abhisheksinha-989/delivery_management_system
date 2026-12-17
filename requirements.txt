@@ -6,3 +6,4 @@ asyncpg
 passlib[bcrypt]
 pyjwt
 types-passlib
+alembic
