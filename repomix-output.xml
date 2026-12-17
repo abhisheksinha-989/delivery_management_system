@@ -60,6 +60,7 @@ app/
   database/
     __init__.py
     models.py
+    redis.py
     session.py
   services/
     __init__.py
@@ -100,9 +101,10 @@ class SellerCreate(BaseSeller):
 
 <file path="app/api/schemas/shipment.py">
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field
-from app.database.models import ShipmentStatus
+from app.database.models import Seller, ShipmentStatus
 
 
 class BaseShipment(BaseModel):
@@ -111,6 +113,8 @@ class BaseShipment(BaseModel):
     destination: int
 
 class ShipmentRead(BaseShipment):
+    id: UUID
+    seller: Seller
     status: ShipmentStatus
     estimated_delivery: datetime
     
@@ -130,32 +134,26 @@ class ShipmentUpdate(BaseModel):
 
 </file>
 
-<file path="app/core/security.py">
-from typing import Annotated
-
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-
-from app.utils import decode_access_token
-
-bearer_scheme = HTTPBearer()
-
-
-async def get_access_token(
-    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
-) -> dict:
-    token_data = decode_access_token(credentials.credentials)
-    if token_data is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authorized!",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return token_data
-</file>
-
 <file path="app/database/__init__.py">
 
+</file>
+
+<file path="app/database/redis.py">
+from redis.asyncio import Redis
+from app.config import db_settings
+
+_token_blacklist = Redis(
+    host=db_settings.REDIS_HOST,
+    port=db_settings.REDIS_PORT,
+    password=db_settings.REDIS_PASSWORD,
+    db=0
+)
+
+async def add_jti_to_blacklist(jti: str):
+    await _token_blacklist.set(jti, "blacklisted")
+
+async def is_jti_blacklisted(jti: str) -> bool:
+    return bool(await _token_blacklist.exists(jti))
 </file>
 
 <file path="app/services/__init__.py">
@@ -164,45 +162,6 @@ async def get_access_token(
 
 <file path="app/__init__.py">
 
-</file>
-
-<file path="app/utils.py">
-from datetime import datetime, timedelta, UTC
-
-from fastapi import HTTPException
-import jwt
-from app.config import security_settings
-
-
-def generate_access_token(
-    data: dict,
-    expiry: timedelta = timedelta(minutes=15)
-) -> str:
-    return jwt.encode(
-            payload={
-                **data,
-                "exp": datetime.now(UTC) + expiry,
-            },
-            algorithm=security_settings.JWT_ALGORITHM,
-            key = security_settings.JWT_SECRET,
-        ) 
-
-def decode_access_token(token: str) -> dict | None:
-    try:
-        return jwt.decode(
-            jwt=token,
-            key=security_settings.JWT_SECRET,
-            algorithms=[security_settings.JWT_ALGORITHM],
-        )
-        
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(
-            status_code=401,
-            detail="Expired token"
-        )
-    
-    except jwt.PyJWTError:
-        return None
 </file>
 
 <file path=".gitignore">
@@ -433,48 +392,9 @@ __marimo__/
 .streamlit/secrets.toml
 </file>
 
-<file path="app/api/routers/seller.py">
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordRequestForm
-
-from app.core.security import oauth2_scheme
-
-from app.api.schemas.dependencies import SellerServiceDep, SessionDep
-from app.api.schemas.seller import SellerCreate, SellerRead
-from app.database.models import Seller
-from app.utils import decode_access_token
-
-from app.api.schemas.dependencies import SellerServiceDep, SellerDep
-
-router = APIRouter(prefix="/seller", tags=["Seller"])
-
-
-# Register a seller
-@router.post("/signup", response_model=SellerRead)
-async def register_seller(seller: SellerCreate, service: SellerServiceDep):
-    return await service.add(seller)
-
-
-# Login the seller
-@router.post("/token")
-async def login_seller(
-    request_form: Annotated[OAuth2PasswordRequestForm, Depends()],
-    service: SellerServiceDep,
-):
-    token = await service.token(request_form.username, request_form.password)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-    }
-
-@router.get("/dashboard", response_model=SellerRead)
-async def get_dashboard(seller: SellerDep):
-    return seller
-</file>
-
 <file path="app/api/routers/shipment.py">
+from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.schemas.dependencies import SellerDep, ServiceDep
@@ -492,8 +412,8 @@ def not_found() -> HTTPException:
 
 
 ##### Read a shipment by id
-@router.get("/", response_model=Shipment)
-async def get_shipment(id: int, _: SellerDep, service: ServiceDep):
+@router.get("/", response_model=ShipmentRead)
+async def get_shipment(id: UUID, service: ServiceDep):
     shipment = await service.get(id)
     if shipment is None:
         raise not_found()
@@ -501,15 +421,18 @@ async def get_shipment(id: int, _: SellerDep, service: ServiceDep):
 
 
 #### Create a new shipment with content and weight
-@router.post("/")
-async def submit_shipment(seller: SellerDep, shipment: ShipmentCreate, service: ServiceDep) -> Shipment:
-    return await service.add(shipment)
+@router.post("/",response_model=ShipmentRead)
+async def submit_shipment(
+    seller: SellerDep, 
+    shipment: ShipmentCreate, 
+    service: ServiceDep) -> Shipment:
+    return await service.add(shipment,seller)
 
 
 #### Update fields of a shipment
 @router.patch("/", response_model=ShipmentRead)
 async def update_shipment(
-    id: int, shipment_update: ShipmentUpdate, service: ServiceDep
+    id: UUID, shipment_update: ShipmentUpdate, service: ServiceDep
 ):
     if not shipment_update.model_dump(exclude_none=True):
         raise HTTPException(
@@ -524,7 +447,7 @@ async def update_shipment(
 
 #### Delete a shipment by id
 @router.delete("/")
-async def delete_shipment(id: int, service: ServiceDep) -> dict[str, str]:
+async def delete_shipment(id: UUID, service: ServiceDep) -> dict[str, str]:
     if not await service.delete(id):
         raise not_found()
     return {"detail": f"Shipment with id #{id} is deleted!"}
@@ -539,6 +462,12 @@ master_router = APIRouter()
 
 master_router.include_router(shipment.router)
 master_router.include_router(seller.router)
+</file>
+
+<file path="app/core/security.py">
+from fastapi.security import OAuth2PasswordBearer
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/seller/token")
 </file>
 
 <file path="app/services/seller.py">
@@ -605,9 +534,8 @@ class SellerService:
         token = generate_access_token(
             data={
                 "user": {
-                    "id": seller.id,
+                    "id": str(seller.id),
                     "name": seller.name,
-                    "email": seller.email,
                 }
             }
         )
@@ -621,7 +549,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.shipment import ShipmentCreate, ShipmentUpdate
-from app.database.models import Shipment, ShipmentStatus
+from app.database.models import Seller, Shipment, ShipmentStatus
 
 
 class ShipmentService:
@@ -632,11 +560,13 @@ class ShipmentService:
     async def get(self, id: int) -> Shipment | None:
         return await self.session.get(Shipment, id)
 
-    async def add(self, shipment_create: ShipmentCreate) -> Shipment:
+    async def add(self, shipment_create: ShipmentCreate, seller: Seller) -> Shipment:
         new_shipment = Shipment(
             **shipment_create.model_dump(),
             status=ShipmentStatus.placed,
             estimated_delivery=datetime.now(timezone.utc) + timedelta(days=3),
+            seller_id=seller.id,
+            
         )
         self.session.add(new_shipment)
         await self.session.commit()
@@ -663,124 +593,148 @@ class ShipmentService:
         return True
 </file>
 
-<file path="app/config.py">
-from pydantic_settings import BaseSettings, SettingsConfigDict
+<file path="app/utils.py">
+from datetime import datetime, timedelta, UTC
+from uuid import uuid4
 
-_base_config = SettingsConfigDict(
-    env_file="./.env",
-    env_ignore_empty=True,
-    extra="ignore",
-)
+from fastapi import HTTPException
+import jwt
+from app.config import security_settings
 
-class DatabaseSettings(BaseSettings):
-    POSTGRES_SERVER: str
-    POSTGRES_PORT: int
-    POSTGRES_USER: str
-    POSTGRES_PASSWORD: str
-    POSTGRES_DB: str
 
-    model_config = _base_config
+def generate_access_token(
+    data: dict,
+    expiry: timedelta = timedelta(minutes=15)
+) -> str:
+    return jwt.encode(
+            payload={
+                **data,
+                "jti": str(uuid4()),
+                "exp": datetime.now(UTC) + expiry,
+            },
+            algorithm=security_settings.JWT_ALGORITHM,
+            key = security_settings.JWT_SECRET,
+        ) 
 
-    @property
-    def POSTGRES_URL(self) -> str:
-        return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
-
-class SecuritySettings(BaseSettings):
-    JWT_SECRET: str
-    JWT_ALGORITHM: str
-
-    model_config = _base_config
-
-db_settings = DatabaseSettings()  # type: ignore[call-arg]
-security_settings = SecuritySettings()  # type: ignore[call-arg]
+def decode_access_token(token: str) -> dict | None:
+    try:
+        return jwt.decode(
+            jwt=token,
+            key=security_settings.JWT_SECRET,
+            algorithms=[security_settings.JWT_ALGORITHM],
+        )
+        
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=401,
+            detail="Expired token"
+        )
+    
+    except jwt.PyJWTError:
+        return None
 </file>
 
-<file path="app/api/schemas/dependencies.py">
+<file path="app/api/routers/seller.py">
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.database.models import Seller
-from app.database.session import get_session
-from app.services.seller import SellerService
-from app.services.shipment import ShipmentService
-from app.utils import decode_access_token
 from app.core.security import oauth2_scheme
-# Asynchronous database session dep annotation
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
-# Shipment service dep
-def get_shipment_service(session: SessionDep):
-    return ShipmentService(session)
+from app.api.schemas.dependencies import SellerServiceDep, SessionDep, get_access_token
+from app.api.schemas.seller import SellerCreate, SellerRead
+from app.database.models import Seller
+from app.database.redis import add_jti_to_blacklist
+from app.utils import decode_access_token
 
-# Seller service dep
-def get_seller_service(session: SessionDep):
-    return SellerService(session)
+from app.api.schemas.dependencies import SellerServiceDep, SellerDep
 
-# Shipment service dep annotation
-ServiceDep = Annotated[ShipmentService, Depends(get_shipment_service)]
+router = APIRouter(prefix="/seller", tags=["Seller"])
 
-# Seller service dep annotation
-SellerServiceDep = Annotated[SellerService, Depends(get_seller_service)]
 
-# Acces token data dep
-async def get_access_token(token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
-    data = decode_access_token(token)
-    if data is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid access token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return data
+# Register a seller
+@router.post("/signup", response_model=SellerRead)
+async def register_seller(seller: SellerCreate, service: SellerServiceDep):
+    return await service.add(seller)
 
-# Logged In Seller
-async def get_current_seller(
-    token_data: Annotated[dict, Depends(get_access_token)],
-    session: SessionDep,
-) -> Seller:
-    seller = await session.get(Seller, token_data["user"].get("id"))
-    if seller is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid access token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return seller
 
-# Seller Dep
-SellerDep = Annotated[Seller, Depends(get_current_seller)]
+# Login the seller
+@router.post("/token")
+async def login_seller(
+    request_form: Annotated[OAuth2PasswordRequestForm, Depends()],
+    service: SellerServiceDep,
+):
+    token = await service.token(request_form.username, request_form.password)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+    }
+
+
+# Logout the seller
+@router.get("/logout")
+async def logout_seller(token_data: Annotated[dict, Depends(get_access_token)]):
+    await add_jti_to_blacklist(token_data["jti"])
+    return {
+        "detail": "Successfully logged out."
+    }
 </file>
 
 <file path="app/database/models.py">
 from datetime import datetime
-
+from uuid import uuid4, UUID
 from pydantic import EmailStr
-from sqlmodel import SQLModel, Field
+from sqlmodel import Column, SQLModel, Field, Relationship
 from enum import Enum
+from sqlalchemy.dialects import postgresql
 
 class ShipmentStatus(str, Enum):
     placed = "placed"
     in_transit = "in_transit"
     out_for_delivery = "out_for_delivery"
     delivered = "delivered"
+    
+    
 
 class Shipment(SQLModel,table=True):
-    
-    id: int = Field(default=None, primary_key=True)
+    id: UUID = Field(
+        sa_column=Column(
+            postgresql.UUID,
+            default=uuid4,
+            primary_key=True,
+        )
+    )
     content: str
     weight: float = Field(le=25)
     destination: int
     status: ShipmentStatus
     estimated_delivery: datetime
     
+    seller_id: UUID = Field(foreign_key="seller.id")    
+    seller: "Seller" = Relationship(
+            back_populates="shipments",
+            sa_relationship_kwargs={"lazy": "selectin"}
+        )
+    
 class Seller(SQLModel, table=True):
     
-    id: int = Field(default=None, primary_key=True)
+    id: UUID = Field(
+            sa_column=Column(
+                postgresql.UUID,
+                default=uuid4,
+                primary_key=True,
+            )
+        )
     name: str
+    
     email: EmailStr = Field(unique=True, index=True)
     password_hash: str
+    
+    shipments: list[Shipment] = Relationship(
+        back_populates="seller",
+        sa_relationship_kwargs={"lazy": "selectin"}
+    )
 </file>
 
 <file path="app/database/session.py">
@@ -814,6 +768,103 @@ async def create_db_tables():
 async def get_session():
     async with async_session() as session:
         yield session
+</file>
+
+<file path="app/config.py">
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_base_config = SettingsConfigDict(
+    env_file="./.env",
+    env_ignore_empty=True,
+    extra="ignore",
+)
+
+class DatabaseSettings(BaseSettings):
+    POSTGRES_SERVER: str
+    POSTGRES_PORT: int
+    POSTGRES_USER: str
+    POSTGRES_PASSWORD: str 
+    POSTGRES_DB: str
+
+    REDIS_HOST: str
+    REDIS_PORT: int
+    REDIS_PASSWORD: int 
+    
+    model_config = _base_config
+
+    @property
+    def POSTGRES_URL(self) -> str:
+        return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+
+class SecuritySettings(BaseSettings):
+    JWT_SECRET: str
+    JWT_ALGORITHM: str
+
+    model_config = _base_config
+
+db_settings = DatabaseSettings()  # type: ignore[call-arg]
+security_settings = SecuritySettings()  # type: ignore[call-arg]
+</file>
+
+<file path="app/api/schemas/dependencies.py">
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, status
+
+from uuid import UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.database.models import Seller
+from app.database.redis import is_jti_blacklisted
+from app.database.session import get_session
+from app.services.seller import SellerService
+from app.services.shipment import ShipmentService
+from app.utils import decode_access_token
+from app.core.security import oauth2_scheme
+# Asynchronous database session dep annotation
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+# Shipment service dep
+def get_shipment_service(session: SessionDep):
+    return ShipmentService(session)
+
+# Seller service dep
+def get_seller_service(session: SessionDep):
+    return SellerService(session)
+
+# Shipment service dep annotation
+ServiceDep = Annotated[ShipmentService, Depends(get_shipment_service)]
+
+# Seller service dep annotation
+SellerServiceDep = Annotated[SellerService, Depends(get_seller_service)]
+
+# Acces token data dep
+async def get_access_token(token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
+    data = decode_access_token(token)
+    # Validate the token
+    if data is None or await is_jti_blacklisted(data["jti"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid access token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return data
+
+# Logged In Seller
+async def get_current_seller(
+    token_data: Annotated[dict, Depends(get_access_token)],
+    session: SessionDep,
+) -> Seller:
+    seller = await session.get(Seller, UUID(token_data["user"].get("id")))
+    if seller is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid access token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return seller
+
+# Seller Dep
+SellerDep = Annotated[Seller, Depends(get_current_seller)]
 </file>
 
 <file path="requirements.txt">

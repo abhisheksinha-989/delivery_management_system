@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.schemas.dependencies import SellerDep, ServiceDep
@@ -15,8 +17,8 @@ def not_found() -> HTTPException:
 
 
 ##### Read a shipment by id
-@router.get("/", response_model=Shipment)
-async def get_shipment(id: int, _: SellerDep, service: ServiceDep):
+@router.get("/", response_model=ShipmentRead)
+async def get_shipment(id: UUID, service: ServiceDep):
     shipment = await service.get(id)
     if shipment is None:
         raise not_found()
@@ -24,15 +26,18 @@ async def get_shipment(id: int, _: SellerDep, service: ServiceDep):
 
 
 #### Create a new shipment with content and weight
-@router.post("/")
-async def submit_shipment(seller: SellerDep, shipment: ShipmentCreate, service: ServiceDep) -> Shipment:
-    return await service.add(shipment)
+@router.post("/",response_model=ShipmentRead)
+async def submit_shipment(
+    seller: SellerDep, 
+    shipment: ShipmentCreate, 
+    service: ServiceDep) -> Shipment:
+    return await service.add(shipment,seller)
 
 
 #### Update fields of a shipment
 @router.patch("/", response_model=ShipmentRead)
 async def update_shipment(
-    id: int, shipment_update: ShipmentUpdate, service: ServiceDep
+    id: UUID, shipment_update: ShipmentUpdate, service: ServiceDep
 ):
     if not shipment_update.model_dump(exclude_none=True):
         raise HTTPException(
@@ -47,7 +52,7 @@ async def update_shipment(
 
 #### Delete a shipment by id
 @router.delete("/")
-async def delete_shipment(id: int, service: ServiceDep) -> dict[str, str]:
+async def delete_shipment(id: UUID, service: ServiceDep) -> dict[str, str]:
     if not await service.delete(id):
         raise not_found()
     return {"detail": f"Shipment with id #{id} is deleted!"}

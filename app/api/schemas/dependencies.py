@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 
+from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import Seller
 from app.database.redis import is_jti_blacklisted
@@ -44,7 +45,7 @@ async def get_current_seller(
     token_data: Annotated[dict, Depends(get_access_token)],
     session: SessionDep,
 ) -> Seller:
-    seller = await session.get(Seller, token_data["user"].get("id"))
+    seller = await session.get(Seller, UUID(token_data["user"].get("id")))
     if seller is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
