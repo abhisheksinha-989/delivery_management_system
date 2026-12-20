@@ -1,28 +1,23 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.core.security import oauth2_scheme
-
-from app.api.schemas.dependencies import SellerServiceDep, SessionDep, get_access_token
-from app.api.schemas.seller import SellerCreate, SellerRead
-from app.database.models import Seller
 from app.database.redis import add_jti_to_blacklist
-from app.utils import decode_access_token
 
-from app.api.schemas.dependencies import SellerServiceDep, SellerDep
+from ..dependencies import SellerServiceDep, get_seller_access_token
+from ..schemas.seller import SellerCreate, SellerRead
 
 router = APIRouter(prefix="/seller", tags=["Seller"])
 
 
-# Register a seller
+### Register a new seller
 @router.post("/signup", response_model=SellerRead)
 async def register_seller(seller: SellerCreate, service: SellerServiceDep):
     return await service.add(seller)
 
 
-# Login the seller
+### Login a seller
 @router.post("/token")
 async def login_seller(
     request_form: Annotated[OAuth2PasswordRequestForm, Depends()],
@@ -31,14 +26,16 @@ async def login_seller(
     token = await service.token(request_form.username, request_form.password)
     return {
         "access_token": token,
-        "token_type": "bearer",
+        "type": "jwt",
     }
 
 
-# Logout the seller
+### Logout a seller
 @router.get("/logout")
-async def logout_seller(token_data: Annotated[dict, Depends(get_access_token)]):
+async def logout_seller(
+    token_data: Annotated[dict, Depends(get_seller_access_token)],
+):
     await add_jti_to_blacklist(token_data["jti"])
     return {
-        "detail": "Successfully logged out."
+        "detail": "Successfully logged out"
     }
