@@ -49,20 +49,7 @@ async def update_shipment(
             detail="No data provided to update",
         )
 
-    # Validate logged in parter with assigned partner
-    # on the shipment with given id
-
-    shipment = await service.get(id)
-
-    if shipment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Given id doesn't exist!"
-        )
-
-    if shipment.delivery_partner_id != partner.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
-
-    return await service.update(shipment.sqlmodel_update(update))
+    return await service.update(id, shipment_update, partner)
 
 
 ### Delete a shipment by id
@@ -72,3 +59,13 @@ async def delete_shipment(id: UUID, service: ShipmentServiceDep) -> dict[str, st
     await service.delete(id)
 
     return {"detail": f"Shipment with id #{id} is deleted!"}
+
+### Cancel a shipment by id
+@router.get("/cancel", response_model=ShipmentRead)
+async def cancel_shipment(
+    id: UUID, 
+    seller: SellerDep, 
+    service: ShipmentServiceDep
+): 
+    # Remove from database
+    return await service.cancel(id, seller)

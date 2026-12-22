@@ -11,3 +11,5 @@ class SellerRead(BaseSeller):
 
 class SellerCreate(BaseSeller):
     password: str
+    address: str | None = None
+    zip_code: int

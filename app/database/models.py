@@ -13,6 +13,7 @@ class ShipmentStatus(str, Enum):
     in_transit = "in_transit"
     out_for_delivery = "out_for_delivery"
     delivered = "delivered"
+    cancelled = "cancelled"
 
 
 class Shipment(SQLModel, table=True):
@@ -35,8 +36,16 @@ class Shipment(SQLModel, table=True):
     content: str
     weight: float = Field(le=25)
     destination: int
-    status: ShipmentStatus
     estimated_delivery: datetime
+    
+    timeline: list["ShipmentEvent"] = Relationship(
+        back_populates="shipment",
+        sa_relationship_kwargs={
+            "lazy": "selectin",
+            "order_by": "ShipmentEvent.created_at",
+            "cascade": "all, delete-orphan",
+        },
+    )
 
     seller_id: UUID = Field(foreign_key="seller.id")
     seller: "Seller" = Relationship(
@@ -49,6 +58,37 @@ class Shipment(SQLModel, table=True):
     )
     delivery_partner: "DeliveryPartner" = Relationship(
         back_populates="shipments",
+        sa_relationship_kwargs={"lazy": "selectin"},
+    )
+    
+    @property
+    def status(self):
+        return self.timeline[-1].status if len(self.timeline) > 0 else None
+
+class ShipmentEvent(SQLModel, table=True):
+    __tablename__="shipment_event" # type: ignore[assignment]
+    
+    id: UUID = Field(
+        default_factory=uuid4,
+        sa_column=Column(
+            postgresql.UUID,
+            primary_key=True,
+        )
+        )
+    created_at: datetime = Field(
+        default_factory=datetime.now,
+        sa_column=Column(
+            postgresql.TIMESTAMP,
+        )
+    )
+    
+    location: int
+    status: ShipmentStatus
+    description: str | None = Field(default=None)
+    
+    shipment_id: UUID = Field(foreign_key="shipment.id")
+    shipment: Shipment = Relationship(
+        back_populates="timeline",
         sa_relationship_kwargs={"lazy": "selectin"},
     )
 
@@ -77,6 +117,9 @@ class Seller(User, table=True):
         )
     )
 
+    address: str | None = Field(default=None)
+    zip_code: int | None = Field(default=None)
+    
     shipments: list[Shipment] = Relationship(
         back_populates="seller",
         sa_relationship_kwargs={"lazy": "selectin"},
@@ -115,7 +158,7 @@ class DeliveryPartner(User, table=True):
         return [
             shipment
             for shipment in self.shipments
-            if shipment.status != ShipmentStatus.delivered
+            if shipment.status not in (ShipmentStatus.delivered, ShipmentStatus.cancelled)
         ]
     
     @property
