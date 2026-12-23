@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import BackgroundTasks, FastAPI
 from scalar_fastapi import get_scalar_api_reference
 
 from app.api.router import master_router
 from app.database.session import create_db_tables
+from app.services.notification import NotificationService
 
 
 @asynccontextmanager
@@ -19,6 +20,18 @@ app = FastAPI(
 )
 
 app.include_router(master_router)
+
+
+@app.get("/mail")
+async def send_test(tasks: BackgroundTasks):
+    # send_email already queues the background task itself
+    await NotificationService(tasks).send_email(
+        recipients=["shipment@example.com"],
+        subject="Test Mail Coming Through Once",
+        body="You shouldn't be interested in every body..",
+    )
+
+    return {"detail": "Mail queued"}
 
 
 ### Scalar API Documentation

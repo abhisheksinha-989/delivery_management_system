@@ -50,7 +50,7 @@ class ShipmentService(BaseService[Shipment]):
             description=f"assigned to {partner.name}",
         )
         
-        shipment.timeline.append(event)
+        #shipment.timeline.append(event)
         
         return shipment
 

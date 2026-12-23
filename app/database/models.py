@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import Enum
+from http import client
 from uuid import UUID, uuid4
 
 from pydantic import EmailStr
@@ -32,6 +33,9 @@ class Shipment(SQLModel, table=True):
             default=datetime.now,
         )
     )
+    
+    client_contact_email: EmailStr | None = Field(default=None)
+    client_contact_phone: int | None
 
     content: str
     weight: float = Field(le=25)
