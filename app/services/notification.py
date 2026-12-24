@@ -1,19 +1,13 @@
 from fastapi import BackgroundTasks
-from fastapi_mail import (
-    ConnectionConfig,
-    FastMail,
-    MessageSchema,
-    MessageType,
-    NameEmail,
-)
-from pydantic import EmailStr
+from fastapi_mail import ConnectionConfig, FastMail, MessageSchema, MessageType
+from pydantic import EmailStr, NameEmail
 
 from app.config import notification_settings
 from app.utils import TEMPLATE_DIR
 
 
 def _to_recipients(emails: list[EmailStr]) -> list[NameEmail]:
-    return [NameEmail(name=e.split("@")[0], email=e) for e in emails]
+    return [NameEmail(name=email.split("@")[0], email=email) for email in emails]
 
 
 class NotificationService:

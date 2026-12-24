@@ -2,14 +2,14 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from numpy import append
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.shipment import ShipmentCreate, ShipmentUpdate
 from app.database.models import DeliveryPartner, Seller, Shipment, ShipmentStatus
-from app.services.base import BaseService
-from app.services.delivery_partner import DeliveryPartnerService
 from app.services.shipment_event import ShipmentEventService
+
+from .base import BaseService
+from .delivery_partner import DeliveryPartnerService
 
 
 class ShipmentService(BaseService[Shipment]):
@@ -23,9 +23,29 @@ class ShipmentService(BaseService[Shipment]):
         self.partner_service = partner_service
         self.event_service = event_service
 
+    # Get a shipment by id
     async def get(self, id: UUID) -> Shipment | None:
         return await self._get(id)
 
+    async def _get_or_404(self, id: UUID) -> Shipment:
+        shipment = await self.get(id)
+
+        if shipment is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Shipment not found",
+            )
+
+        return shipment
+
+    def _check_seller(self, shipment: Shipment, seller: Seller) -> None:
+        if shipment.seller_id != seller.id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authorized",
+            )
+
+    # Add a new shipment
     async def add(self, shipment_create: ShipmentCreate, seller: Seller) -> Shipment:
         if seller.zip_code is None:
             raise HTTPException(
@@ -38,7 +58,9 @@ class ShipmentService(BaseService[Shipment]):
             estimated_delivery=datetime.now(timezone.utc) + timedelta(days=3),
             seller_id=seller.id,
         )
+        # Assign delivery partner to the shipment
         partner = await self.partner_service.assign_shipment(new_shipment)
+        # Add the delivery partner foreign key
         new_shipment.delivery_partner_id = partner.id
 
         shipment = await self._add(new_shipment)
@@ -49,62 +71,53 @@ class ShipmentService(BaseService[Shipment]):
             status=ShipmentStatus.placed,
             description=f"assigned to {partner.name}",
         )
-        
-        #shipment.timeline.append(event)
-        
+        shipment.timeline.append(event)
+
         return shipment
 
+    # Update an existing shipment
     async def update(
-        self, id: UUID, shipment_update: ShipmentUpdate, partner: DeliveryPartner
+        self,
+        id: UUID,
+        shipment_update: ShipmentUpdate,
+        partner: DeliveryPartner,
     ) -> Shipment:
-        shipment = await self.get(id)
+        shipment = await self._get_or_404(id)
 
-        if shipment is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Given id doesn't exist!",
-            )
         if shipment.delivery_partner_id != partner.id:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
+                status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Not authorized",
             )
 
-        update = shipment_update.model_dump(exclude_none=True)
-        estimated_delivery = update.pop("estimated_delivery", None)
+        if shipment_update.estimated_delivery:
+            shipment.estimated_delivery = shipment_update.estimated_delivery
 
-        if estimated_delivery:
-            shipment.estimated_delivery = estimated_delivery
-
-        if update:  # location and/or status
-            await self.event_service.add(shipment=shipment, **update)
+        event_data = shipment_update.model_dump(
+            exclude_none=True,
+            exclude={"estimated_delivery"},
+        )
+        if event_data:
+            event = await self.event_service.add(shipment=shipment, **event_data)
+            shipment.timeline.append(event)
 
         return await self._update(shipment)
 
-    async def _get_or_404(self, id: UUID) -> Shipment:
-        shipment = await self.get(id)
-        if shipment is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Given id doesn't exist!",
-            )
-        return shipment
-
+    # Cancel a shipment
     async def cancel(self, id: UUID, seller: Seller) -> Shipment:
         shipment = await self._get_or_404(id)
+        self._check_seller(shipment, seller)
 
-        if shipment.seller_id != seller.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Not authorized",
-            )
+        event = await self.event_service.add(
+            shipment=shipment,
+            status=ShipmentStatus.cancelled,
+        )
+        shipment.timeline.append(event)
 
-        await self.event_service.add(shipment=shipment, status=ShipmentStatus.cancelled)
         return shipment
-        
-        
 
-    async def delete(self, id: UUID) -> None:
-        shipment = await self.get(id)
-        if shipment is not None:
-            await self._delete(shipment)
+    # Delete a shipment
+    async def delete(self, id: UUID, seller: Seller) -> None:
+        shipment = await self._get_or_404(id)
+        self._check_seller(shipment, seller)
+        await self._delete(shipment)

@@ -1,6 +1,7 @@
 from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field
+
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field
 
 from app.database.models import ShipmentEvent, ShipmentStatus
 
@@ -19,11 +20,11 @@ class ShipmentRead(BaseShipment):
 
 class ShipmentCreate(BaseShipment):
     client_contact_email: EmailStr
-    client_contact_phone: int | None = Field(default=None)
-    
+    client_contact_phone: str | None = Field(default=None, max_length=15)
+
 
 class ShipmentUpdate(BaseModel):
     location: int | None = Field(default=None)
     status: ShipmentStatus | None = Field(default=None)
     description: str | None = Field(default=None)
-    estimated_delivery: datetime | None = Field(default=None)
+    estimated_delivery: AwareDatetime | None = Field(default=None)

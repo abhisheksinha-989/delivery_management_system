@@ -6,8 +6,9 @@ import jwt
 
 from app.config import security_settings
 
+
 APP_DIR = Path(__file__).resolve().parent
-TEMPLATE_DIR = APP_DIR / "templates"
+TEMPLATE_DIR = APP_DIR/"templates"
 
 
 def generate_access_token(

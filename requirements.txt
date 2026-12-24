@@ -8,3 +8,4 @@ pyjwt
 types-passlib
 alembic
 fastapi-mail
+jinja2
