@@ -20,17 +20,12 @@ class Shipment(SQLModel, table=True):
     __tablename__ = "shipment"  # pyright: ignore[reportAssignmentType]
 
     id: UUID = Field(
-        sa_column=Column(
-            postgresql.UUID,
-            default=uuid4,
-            primary_key=True,
-        )
+        default_factory=uuid4,
+        sa_column=Column(postgresql.UUID, primary_key=True),
     )
     created_at: datetime = Field(
-        sa_column=Column(
-            postgresql.TIMESTAMP,
-            default=datetime.now,
-        )
+        default_factory=datetime.now,
+        sa_column=Column(postgresql.TIMESTAMP),
     )
 
     client_contact_email: EmailStr
@@ -52,9 +47,7 @@ class Shipment(SQLModel, table=True):
         sa_relationship_kwargs={"lazy": "selectin"},
     )
 
-    delivery_partner_id: UUID = Field(
-        foreign_key="delivery_partner.id",
-    )
+    delivery_partner_id: UUID = Field(foreign_key="delivery_partner.id")
     delivery_partner: "DeliveryPartner" = Relationship(
         back_populates="shipments",
         sa_relationship_kwargs={"lazy": "selectin"},
@@ -69,17 +62,12 @@ class ShipmentEvent(SQLModel, table=True):
     __tablename__ = "shipment_event"  # pyright: ignore[reportAssignmentType]
 
     id: UUID = Field(
-        sa_column=Column(
-            postgresql.UUID,
-            default=uuid4,
-            primary_key=True,
-        )
+        default_factory=uuid4,
+        sa_column=Column(postgresql.UUID, primary_key=True),
     )
     created_at: datetime = Field(
-        sa_column=Column(
-            postgresql.TIMESTAMP,
-            default=datetime.now,
-        )
+        default_factory=datetime.now,
+        sa_column=Column(postgresql.TIMESTAMP),
     )
 
     location: int
@@ -95,26 +83,21 @@ class ShipmentEvent(SQLModel, table=True):
 
 class User(SQLModel):
     name: str
-
     email: EmailStr
+    email_verified: bool = Field(default=False)
     password_hash: str = Field(exclude=True)
 
 
 class Seller(User, table=True):
-    __tablename__ = "seller"   # pyright: ignore[reportAssignmentType]
+    __tablename__ = "seller"  # pyright: ignore[reportAssignmentType]
 
     id: UUID = Field(
-        sa_column=Column(
-            postgresql.UUID,
-            default=uuid4,
-            primary_key=True,
-        )
+        default_factory=uuid4,
+        sa_column=Column(postgresql.UUID, primary_key=True),
     )
     created_at: datetime = Field(
-        sa_column=Column(
-            postgresql.TIMESTAMP,
-            default=datetime.now,
-        )
+        default_factory=datetime.now,
+        sa_column=Column(postgresql.TIMESTAMP),
     )
 
     address: str | None = Field(default=None)
@@ -133,7 +116,6 @@ class DeliveryPartner(User, table=True):
         default_factory=uuid4,
         sa_column=Column(postgresql.UUID, primary_key=True),
     )
-    
     created_at: datetime = Field(
         default_factory=datetime.now,
         sa_column=Column(postgresql.TIMESTAMP),
@@ -154,8 +136,8 @@ class DeliveryPartner(User, table=True):
         return [
             shipment
             for shipment in self.shipments
-            if shipment.status != ShipmentStatus.delivered
-            or shipment.status != ShipmentStatus.cancelled
+            if shipment.status
+            not in (ShipmentStatus.delivered, ShipmentStatus.cancelled)
         ]
 
     @property

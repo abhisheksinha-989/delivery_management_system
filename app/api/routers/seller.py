@@ -29,6 +29,11 @@ async def login_seller(
         "type": "jwt",
     }
 
+## Verify Seller Email
+@router.get("/verify")
+async def verify_seller_email(token: str, service: SellerServiceDep):
+    await service.verify_email(token)
+    return {"detail":"Account verified."}
 
 ### Logout a seller
 @router.get("/logout")

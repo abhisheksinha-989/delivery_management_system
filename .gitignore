@@ -224,5 +224,6 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Repomix
+# Repomix and error.txt
 repomix-output.xml
+errors.txt

@@ -1,13 +1,21 @@
+from datetime import timedelta
 from typing import TypeVar
+from uuid import UUID
 
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from passlib.context import CryptContext
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
+from app.config import app_settings
 from app.database.models import DeliveryPartner, Seller
-from app.utils import generate_access_token
+from app.services.notification import NotificationService
+from app.utils import (
+    decode_url_safe_token,
+    generate_access_token,
+    generate_url_safe_token,
+)
 
 from .base import BaseService
 
@@ -20,23 +28,67 @@ password_context = CryptContext(
 
 
 class UserService(BaseService[UserT]):
-    def __init__(self, model: type[UserT], session: AsyncSession):
+    def __init__(
+        self,
+        model: type[UserT],
+        session: AsyncSession,
+        tasks: BackgroundTasks,
+    ):
         super().__init__(model, session)
+        self.notification_service = NotificationService(tasks)
 
-    async def _add_user(self, data: dict) -> UserT:
+    async def _add_user(self, data: dict, router_prefix: str) -> UserT:
         fields = {k: v for k, v in data.items() if k != "password"}
         user = self.model(
             **fields,
             password_hash=password_context.hash(data["password"]),
         )
-        return await self._add(user)
+
+        user = await self._add(user)
+
+        token = generate_url_safe_token({
+            "email": user.email,
+            "id": str(user.id),
+        })
+
+        await self.notification_service.send_email_with_template(
+            recipients=[user.email],
+            subject="Verify your account with FastShip.",
+            context={
+                "username": user.name,
+                "verification_url": f"http://{app_settings.APP_DOMAIN}/{router_prefix}/verify?token={token}",
+            },
+            template_name="mail_email_verify.html",
+        )
+
+        return user
+
+    async def verify_email(self, token: str) -> None:
+        token_data = decode_url_safe_token(token, expiry=timedelta(days=1))
+
+        if not token_data:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired token",
+            )
+
+        user = await self._get(UUID(token_data["id"]))
+
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+
+        user.email_verified = True
+        await self._update(user)
 
     async def _get_by_email(self, email: str) -> UserT | None:
         return await self.session.scalar(
             select(self.model).where(col(self.model.email) == email)
         )
 
-    async def _generate_token(self, email, password) -> str:
+    async def _generate_token(self, email: str, password: str) -> str:
         # Validate the credentials
         user = await self._get_by_email(email)
 
@@ -49,6 +101,12 @@ class UserService(BaseService[UserT]):
                 detail="Email or password is incorrect",
             )
 
+        if not user.email_verified:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Email not verified",
+            )
+
         return generate_access_token(
             data={
                 "user": {
@@ -57,4 +115,3 @@ class UserService(BaseService[UserT]):
                 },
             }
         )
-

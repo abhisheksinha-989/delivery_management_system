@@ -22,10 +22,10 @@ router = APIRouter(prefix="/partner", tags=["Delivery Partner"])
 ### Register a new delivery partner
 @router.post("/signup", response_model=DeliveryPartnerRead)
 async def register_delivery_partner(
-    seller: DeliveryPartnerCreate,
+    delivery_partner: DeliveryPartnerCreate,
     service: DeliveryPartnerServiceDep,
 ):
-    return await service.add(seller)
+    return await service.add(delivery_partner)
 
 
 ### Login a delivery partner
@@ -39,6 +39,16 @@ async def login_delivery_partner(
         "access_token": token,
         "type": "jwt",
     }
+
+
+### Verify delivery partner email
+@router.get("/verify")
+async def verify_delivery_partner_email(
+    token: str,
+    service: DeliveryPartnerServiceDep,
+):
+    await service.verify_email(token)
+    return {"detail": "Account verified."}
 
 
 ### Update the logged in delivery partner

@@ -7,6 +7,14 @@ _base_config = SettingsConfigDict(
     extra="ignore",
 )
 
+
+class AppSettings(BaseSettings):
+    APP_NAME: str = "Fastship"
+    APP_DOMAIN: str = "localhost:8000"
+
+    model_config = _base_config
+
+
 class DatabaseSettings(BaseSettings):
     POSTGRES_SERVER: str
     POSTGRES_PORT: int
@@ -15,7 +23,7 @@ class DatabaseSettings(BaseSettings):
     POSTGRES_DB: str
 
     REDIS_HOST: str
-    REDIS_PORT: str
+    REDIS_PORT: int
     REDIS_PASSWORD: str | None = None
 
     model_config = _base_config
@@ -26,7 +34,6 @@ class DatabaseSettings(BaseSettings):
 
 
 class SecuritySettings(BaseSettings):
-
     JWT_SECRET: str
     JWT_ALGORITHM: str
 
@@ -34,7 +41,6 @@ class SecuritySettings(BaseSettings):
 
 
 class NotificationSettings(BaseSettings):
-
     MAIL_USERNAME: str
     MAIL_PASSWORD: str
     MAIL_FROM: str
@@ -49,6 +55,7 @@ class NotificationSettings(BaseSettings):
     model_config = _base_config
 
 
+app_settings = AppSettings()
 db_settings = DatabaseSettings()                 # type: ignore[call-arg]
 security_settings = SecuritySettings()           # type: ignore[call-arg]
 notification_settings = NotificationSettings()   # type: ignore[call-arg]
