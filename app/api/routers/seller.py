@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.templating import Jinja2Templates
 from pydantic import EmailStr
-from regex import template
 
 from app.config import app_settings
 from app.database.redis import add_jti_to_blacklist

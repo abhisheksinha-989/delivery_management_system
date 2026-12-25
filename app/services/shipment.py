@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.shipment import ShipmentCreate, ShipmentUpdate
 from app.database.models import DeliveryPartner, Seller, Shipment, ShipmentStatus
+from app.database.redis import get_shipment_verification_code
 from app.services.shipment_event import ShipmentEventService
 
 from .base import BaseService
@@ -90,13 +91,23 @@ class ShipmentService(BaseService[Shipment]):
                 detail="Not authorized",
             )
 
+        if shipment_update.status == ShipmentStatus.delivered:
+            code = await get_shipment_verification_code(shipment.id)
+
+            if code is None or code != str(shipment_update.verification_code):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Client not authorized",
+                )
+
         if shipment_update.estimated_delivery:
             shipment.estimated_delivery = shipment_update.estimated_delivery
 
         event_data = shipment_update.model_dump(
             exclude_none=True,
-            exclude={"estimated_delivery"},
+            exclude={"estimated_delivery", "verification_code"},
         )
+        
         if event_data:
             event = await self.event_service.add(shipment=shipment, **event_data)
             shipment.timeline.append(event)

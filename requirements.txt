@@ -9,3 +9,6 @@ types-passlib
 alembic
 fastapi-mail
 jinja2
+httpx
+redis
+itsdangerous
