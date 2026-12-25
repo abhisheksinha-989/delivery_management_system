@@ -115,3 +115,42 @@ class UserService(BaseService[UserT]):
                 },
             }
         )
+        
+    async def send_password_reset_link(self, email: str, router_prefix: str) -> None:
+        user = await self._get_by_email(email)  # await was missing
+
+        if user is None:
+            return  # don't reveal whether the email is registered
+
+        token = generate_url_safe_token({"id": str(user.id)}, salt="password-reset")
+
+        await self.notification_service.send_email_with_template(
+            recipients=[user.email],
+            subject="FastShip Account Password Reset",
+            context={
+                "username": user.name,
+                "reset_url": f"http://{app_settings.APP_DOMAIN}/{router_prefix}/reset_password_form?token={token}",
+            },
+            template_name="mail_password_reset.html",
+        )
+
+    async def reset_password(self, token: str, password: str) -> bool:
+        token_data = decode_url_safe_token(
+            token,
+            salt="password-reset",
+            expiry=timedelta(days=1),
+        )
+        if not token_data:
+            return False
+
+        user = await self._get(UUID(token_data["id"]))
+
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+
+        user.password_hash = password_context.hash(password)
+        await self._update(user)
+        return True
