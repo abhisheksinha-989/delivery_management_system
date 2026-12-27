@@ -1,8 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
 
 from app.api.schemas.shipment import ShipmentCreate, ShipmentUpdate
 from app.database.models import (
@@ -12,12 +14,33 @@ from app.database.models import (
     Shipment,
     ShipmentStatus,
 )
-from app.database.redis import get_shipment_verification_code
+from app.database.redis import (
+    MAX_CODE_ATTEMPTS,
+    count_code_attempt,
+    delete_shipment_verification_code,
+    is_valid_verification_code,
+)
 from app.services.shipment_event import ShipmentEventService
-from app.utils import decode_url_safe_token
+from app.utils import decode_url_safe_token, utcnow
 
 from .base import BaseService
 from .delivery_partner import DeliveryPartnerService
+
+S = ShipmentStatus
+
+# current status -> statuses it may move to
+TRANSITIONS = {
+    S.placed: {S.in_transit, S.cancelled},
+    S.in_transit: {S.in_transit, S.out_for_delivery, S.cancelled},
+    # out_for_delivery again = new code; in_transit = failed attempt
+    S.out_for_delivery: {S.out_for_delivery, S.in_transit, S.delivered, S.cancelled},
+    S.delivered: set(),
+    S.cancelled: set(),
+}
+
+
+def _forbidden() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your shipment")
 
 
 class ShipmentService(BaseService[Shipment]):
@@ -31,12 +54,16 @@ class ShipmentService(BaseService[Shipment]):
         self.partner_service = partner_service
         self.event_service = event_service
 
-    # Get a shipment by id
     async def get(self, id: UUID) -> Shipment | None:
         return await self._get(id)
 
-    async def _get_or_404(self, id: UUID) -> Shipment:
-        shipment = await self.get(id)
+    async def _get_or_404(self, id: UUID, lock: bool = False) -> Shipment:
+        statement = select(Shipment).where(col(Shipment.id) == id)
+
+        if lock:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+
+        shipment = await self.session.scalar(statement)
 
         if shipment is None:
             raise HTTPException(
@@ -46,14 +73,22 @@ class ShipmentService(BaseService[Shipment]):
 
         return shipment
 
-    def _check_seller(self, shipment: Shipment, seller: Seller) -> None:
-        if shipment.seller_id != seller.id:
+    async def get_for_user(self, id: UUID, user: Seller | DeliveryPartner) -> Shipment:
+        shipment = await self._get_or_404(id)
+
+        if user.id not in (shipment.seller_id, shipment.delivery_partner_id):
+            raise _forbidden()
+
+        return shipment
+
+    def _check_transition(self, current: ShipmentStatus, new: ShipmentStatus | None):
+        if not TRANSITIONS[current] or (new and new not in TRANSITIONS[current]):
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authorized",
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Cannot change a {current.value} shipment"
+                + (f" to {new.value}" if new else ""),
             )
 
-    # Add a new shipment
     async def add(self, shipment_create: ShipmentCreate, seller: Seller) -> Shipment:
         if seller.zip_code is None:
             raise HTTPException(
@@ -61,51 +96,44 @@ class ShipmentService(BaseService[Shipment]):
                 detail="Seller has no zip code",
             )
 
-        new_shipment = Shipment(
+        partner = await self.partner_service.assign_partner(shipment_create.destination)
+
+        shipment = Shipment(
             **shipment_create.model_dump(),
-            estimated_delivery=datetime.now(timezone.utc) + timedelta(days=3),
+            estimated_delivery=utcnow() + timedelta(days=3),
             seller_id=seller.id,
+            delivery_partner_id=partner.id,
         )
-        # Assign delivery partner to the shipment
-        partner = await self.partner_service.assign_shipment(new_shipment)
-        # Add the delivery partner foreign key
-        new_shipment.delivery_partner_id = partner.id
-
-        shipment = await self._add(new_shipment)
-
-        event = await self.event_service.add(
-            shipment=shipment,
+        event = self.event_service.create(
+            shipment,
             location=seller.zip_code,
-            status=ShipmentStatus.placed,
+            status=S.placed,
             description=f"assigned to {partner.name}",
         )
         shipment.timeline.append(event)
 
+        # shipment and first event are saved together
+        shipment = await self._add(shipment)
+        await self.event_service.notify(shipment, S.placed)
+
         return shipment
 
-    # Update an existing shipment
     async def update(
         self,
         id: UUID,
         shipment_update: ShipmentUpdate,
         partner: DeliveryPartner,
     ) -> Shipment:
-        shipment = await self._get_or_404(id)
+        shipment = await self._get_or_404(id, lock=True)
 
         if shipment.delivery_partner_id != partner.id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authorized",
-            )
+            raise _forbidden()
 
-        if shipment_update.status == ShipmentStatus.delivered:
-            code = await get_shipment_verification_code(shipment.id)
+        new_status = shipment_update.status
+        self._check_transition(shipment.status, new_status)
 
-            if code is None or code != str(shipment_update.verification_code):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Client not authorized",
-                )
+        if new_status == S.delivered:
+            await self._check_code(shipment.id, shipment_update.verification_code)
 
         if shipment_update.estimated_delivery:
             shipment.estimated_delivery = shipment_update.estimated_delivery
@@ -114,55 +142,86 @@ class ShipmentService(BaseService[Shipment]):
             exclude_none=True,
             exclude={"estimated_delivery", "verification_code"},
         )
-
         if event_data:
-            event = await self.event_service.add(shipment=shipment, **event_data)
-            shipment.timeline.append(event)
+            shipment.timeline.append(self.event_service.create(shipment, **event_data))
 
-        return await self._update(shipment)
+        await self.session.commit()
 
-    # Submit a review for a shipment
+        if new_status == S.delivered:
+            await delete_shipment_verification_code(shipment.id)
+
+        if new_status:
+            await self.event_service.notify(shipment, new_status)
+
+        return shipment
+
+    async def _check_code(self, id: UUID, code: int | None) -> None:
+        if code is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Verification code is required",
+            )
+
+        if await count_code_attempt(id) > MAX_CODE_ATTEMPTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many attempts. Send out_for_delivery again for a new code",
+            )
+
+        if not await is_valid_verification_code(id, code):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Wrong or expired verification code",
+            )
+
     async def rate(self, token: str, rating: int, comment: str | None) -> None:
-        token_data = decode_url_safe_token(token, salt="review")
+        token_data = decode_url_safe_token(token, salt="review", expiry=timedelta(days=30))
 
         if not token_data:
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authorized",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired review link",
             )
 
         shipment = await self._get_or_404(UUID(token_data["id"]))
 
-        if shipment.review is not None:
+        if shipment.status != S.delivered:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Shipment is not delivered yet",
+            )
+
+        self.session.add(Review(rating=rating, comment=comment or None, shipment_id=shipment.id))
+
+        try:
+            await self.session.commit()
+        except IntegrityError:  # unique shipment_id
+            await self.session.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Review already submitted",
             )
 
-        self.session.add(
-            Review(
-                rating=rating,
-                comment=comment or None,
-                shipment_id=shipment.id,
-            )
-        )
+    async def cancel(self, id: UUID, seller: Seller) -> Shipment:
+        shipment = await self._get_or_404(id, lock=True)
+
+        if shipment.seller_id != seller.id:
+            raise _forbidden()
+
+        self._check_transition(shipment.status, S.cancelled)
+        shipment.timeline.append(self.event_service.create(shipment, status=S.cancelled))
         await self.session.commit()
 
-    # Cancel a shipment
-    async def cancel(self, id: UUID, seller: Seller) -> Shipment:
-        shipment = await self._get_or_404(id)
-        self._check_seller(shipment, seller)
-
-        event = await self.event_service.add(
-            shipment=shipment,
-            status=ShipmentStatus.cancelled,
-        )
-        shipment.timeline.append(event)
+        await delete_shipment_verification_code(shipment.id)
+        await self.event_service.notify(shipment, S.cancelled)
 
         return shipment
 
-    # Delete a shipment
     async def delete(self, id: UUID, seller: Seller) -> None:
-        shipment = await self._get_or_404(id)
-        self._check_seller(shipment, seller)
+        shipment = await self._get_or_404(id, lock=True)
+
+        if shipment.seller_id != seller.id:
+            raise _forbidden()
+
         await self._delete(shipment)
+        await delete_shipment_verification_code(id)

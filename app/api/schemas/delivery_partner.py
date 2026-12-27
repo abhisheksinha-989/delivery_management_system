@@ -5,7 +5,7 @@ class BaseDeliveryPartner(BaseModel):
     name: str
     email: EmailStr
     serviceable_zip_codes: list[int]
-    max_handling_capacity: int
+    max_handling_capacity: int = Field(ge=0)
 
 
 class DeliveryPartnerRead(BaseDeliveryPartner):
@@ -14,8 +14,8 @@ class DeliveryPartnerRead(BaseDeliveryPartner):
 
 class DeliveryPartnerUpdate(BaseModel):
     serviceable_zip_codes: list[int] | None = Field(default=None)
-    max_handling_capacity: int | None = Field(default=None)
+    max_handling_capacity: int | None = Field(default=None, ge=0)
 
 
 class DeliveryPartnerCreate(BaseDeliveryPartner):
-    password: str
+    password: str = Field(min_length=8, max_length=72)

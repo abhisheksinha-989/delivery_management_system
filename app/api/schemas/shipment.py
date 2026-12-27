@@ -8,14 +8,14 @@ from app.database.models import ShipmentEvent, ShipmentStatus
 
 class BaseShipment(BaseModel):
     content: str
-    weight: float = Field(le=25)
+    weight: float = Field(gt=0, le=25)
     destination: int
 
 
 class ShipmentRead(BaseShipment):
     id: UUID
     timeline: list[ShipmentEvent]
-    estimated_delivery: datetime
+    estimated_delivery: datetime | None
 
 
 class ShipmentCreate(BaseShipment):
@@ -29,7 +29,3 @@ class ShipmentUpdate(BaseModel):
     verification_code: int | None = Field(default=None)
     description: str | None = Field(default=None)
     estimated_delivery: AwareDatetime | None = Field(default=None)
-    
-class ShipmentReview(BaseModel):
-    rating: int = Field(ge=1, le=5)
-    comment: str | None = Field(default=None)

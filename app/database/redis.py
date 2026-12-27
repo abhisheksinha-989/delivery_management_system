@@ -1,23 +1,26 @@
+from secrets import compare_digest
 from uuid import UUID
 
 from redis.asyncio import Redis
 
 from app.config import db_settings
 
-_token_blacklist = Redis(
-    host=db_settings.REDIS_HOST,
-    port=db_settings.REDIS_PORT,
-    password=db_settings.REDIS_PASSWORD,
-    db=0,
-)
+CODE_TTL = 24 * 3600
+MAX_CODE_ATTEMPTS = 5
 
-_shipment_verification_codes = Redis(
-    host=db_settings.REDIS_HOST,
-    port=db_settings.REDIS_PORT,
-    password=db_settings.REDIS_PASSWORD,
-    db=1,
-    decode_responses=True,
-)
+
+def _client(db: int) -> Redis:
+    return Redis(
+        host=db_settings.REDIS_HOST,
+        port=db_settings.REDIS_PORT,
+        password=db_settings.REDIS_PASSWORD,
+        db=db,
+        decode_responses=True,
+    )
+
+
+_token_blacklist = _client(0)
+_shipment_verification_codes = _client(1)
 
 
 async def add_jti_to_blacklist(jti: str):
@@ -29,9 +32,20 @@ async def is_jti_blacklisted(jti: str) -> bool:
 
 
 async def add_shipment_verification_code(id: UUID, code: int):
-    await _shipment_verification_codes.set(str(id), code)
+    await _shipment_verification_codes.set(f"code:{id}", code, ex=CODE_TTL)
+    await _shipment_verification_codes.delete(f"tries:{id}")
 
 
-async def get_shipment_verification_code(id: UUID) -> str | None:
-    code = await _shipment_verification_codes.get(str(id))
-    return code.decode() if isinstance(code, bytes) else code
+async def count_code_attempt(id: UUID) -> int:
+    tries = await _shipment_verification_codes.incr(f"tries:{id}")
+    await _shipment_verification_codes.expire(f"tries:{id}", CODE_TTL)
+    return tries
+
+
+async def is_valid_verification_code(id: UUID, code: int) -> bool:
+    saved = await _shipment_verification_codes.get(f"code:{id}")
+    return saved is not None and compare_digest(saved, str(code))
+
+
+async def delete_shipment_verification_code(id: UUID):
+    await _shipment_verification_codes.delete(f"code:{id}", f"tries:{id}")

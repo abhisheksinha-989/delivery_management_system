@@ -1,3 +1,4 @@
+# app/services/notification.py
 import logging
 
 from fastapi import BackgroundTasks
@@ -37,37 +38,3 @@ class NotificationService:
                 subtype=MessageType.plain,
             ),
         )
-
-    async def send_email_with_template(
-        self,
-        recipients: list[EmailStr],
-        subject: str,
-        context: dict,
-        template_name: str,
-    ):
-        self.tasks.add_task(
-            self.fastmail.send_message,
-            message=MessageSchema(
-                recipients=_to_recipients(recipients),
-                subject=subject,
-                template_body=context,
-                subtype=MessageType.html,
-            ),
-            template_name=template_name,
-        )
-
-    async def send_telegram(self, text: str):
-        self.tasks.add_task(self._post_telegram, text)
-
-    async def _post_telegram(self, text: str):
-        url = f"https://api.telegram.org/bot{notification_settings.TELEGRAM_BOT_TOKEN}/sendMessage"
-
-        async with AsyncClient(timeout=10) as client:
-            response = await client.post(
-                url,
-                json={"chat_id": notification_settings.TELEGRAM_CHAT_ID, "text": text},
-            )
-
-        if response.is_error:
-            # don't log the URL, it contains the bot token
-            logger.error("Telegram failed: %s %s", response.status_code, response.text)

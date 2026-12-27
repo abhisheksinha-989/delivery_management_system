@@ -1,5 +1,6 @@
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
@@ -8,7 +9,7 @@ from fastapi.templating import Jinja2Templates
 from app.config import app_settings
 from app.utils import TEMPLATE_DIR
 
-from ..dependencies import DeliveryPartnerDep, SellerDep, ShipmentServiceDep
+from ..dependencies import DeliveryPartnerDep, SellerDep, ShipmentServiceDep, UserDep
 from ..schemas.shipment import ShipmentCreate, ShipmentRead, ShipmentUpdate
 
 router = APIRouter(prefix="/shipment", tags=["Shipment"])
@@ -16,21 +17,12 @@ router = APIRouter(prefix="/shipment", tags=["Shipment"])
 templates = Jinja2Templates(TEMPLATE_DIR)
 
 
-### Read a shipment by id
 @router.get("/", response_model=ShipmentRead)
-async def get_shipment(id: UUID, service: ShipmentServiceDep):
-    shipment = await service.get(id)
-
-    if shipment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Given id doesn't exist!",
-        )
-
-    return shipment
+async def get_shipment(id: UUID, user: UserDep, service: ShipmentServiceDep):
+    return await service.get_for_user(id, user)
 
 
-### Tracking details
+### Public tracking page (the link is emailed to the customer)
 @router.get("/track", response_class=HTMLResponse, include_in_schema=False)
 async def get_tracking(request: Request, id: UUID, service: ShipmentServiceDep):
     shipment = await service.get(id)
@@ -41,19 +33,25 @@ async def get_tracking(request: Request, id: UUID, service: ShipmentServiceDep):
             detail="Given id doesn't exist!",
         )
 
+    zone = ZoneInfo(app_settings.DISPLAY_TIMEZONE)
+
     context = shipment.model_dump()
     context["status"] = shipment.status
     context["partner"] = shipment.delivery_partner.name
-    context["timeline"] = shipment.timeline[::-1]  # reversed copy
+    context["created_at"] = shipment.created_at.astimezone(zone)
+    context["estimated_delivery"] = shipment.estimated_delivery.astimezone(zone)
+    context["timeline"] = [
+        {
+            "status": event.status,
+            "description": event.description,
+            "created_at": event.created_at.astimezone(zone),
+        }
+        for event in reversed(shipment.timeline)
+    ]
 
-    return templates.TemplateResponse(
-        request=request,
-        name="track.html",
-        context=context,
-    )
+    return templates.TemplateResponse(request=request, name="track.html", context=context)
 
 
-### Create a new shipment
 @router.post("/", response_model=ShipmentRead)
 async def submit_shipment(
     seller: SellerDep,
@@ -63,7 +61,7 @@ async def submit_shipment(
     return await service.add(shipment, seller)
 
 
-### Update fields of a shipment
+### Delivery partner only
 @router.patch("/", response_model=ShipmentRead)
 async def update_shipment(
     id: UUID,
@@ -80,7 +78,6 @@ async def update_shipment(
     return await service.update(id, shipment_update, partner)
 
 
-### Delete a shipment by id
 @router.delete("/")
 async def delete_shipment(
     id: UUID,
@@ -88,21 +85,14 @@ async def delete_shipment(
     service: ShipmentServiceDep,
 ) -> dict[str, str]:
     await service.delete(id, seller)
-
     return {"detail": f"Shipment with id #{id} is deleted!"}
 
 
-### Cancel a shipment by id
-@router.get("/cancel", response_model=ShipmentRead)
-async def cancel_shipment(
-    id: UUID,
-    seller: SellerDep,
-    service: ShipmentServiceDep,
-):
+@router.post("/cancel", response_model=ShipmentRead)
+async def cancel_shipment(id: UUID, seller: SellerDep, service: ShipmentServiceDep):
     return await service.cancel(id, seller)
 
 
-### Review form page
 @router.get("/review", response_class=HTMLResponse, include_in_schema=False)
 async def submit_review_page(request: Request, token: str):
     return templates.TemplateResponse(
@@ -114,7 +104,6 @@ async def submit_review_page(request: Request, token: str):
     )
 
 
-### Submit a review for a shipment
 @router.post("/review")
 async def submit_review(
     token: str,

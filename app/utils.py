@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,16 +14,18 @@ APP_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = APP_DIR / "templates"
 
 
-def generate_access_token(
-    data: dict,
-    expiry: timedelta = timedelta(days=7),
-) -> str:
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def password_fingerprint(password_hash: str) -> str:
+    """Changes when the password changes, so old tokens stop working."""
+    return sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def generate_access_token(data: dict, expiry: timedelta = timedelta(days=7)) -> str:
     return jwt.encode(
-        payload={
-            **data,
-            "jti": str(uuid4()),
-            "exp": datetime.now(timezone.utc) + expiry,
-        },
+        payload={**data, "jti": str(uuid4()), "exp": utcnow() + expiry},
         algorithm=security_settings.JWT_ALGORITHM,
         key=security_settings.JWT_SECRET,
     )
@@ -43,7 +46,9 @@ def generate_url_safe_token(data: dict, salt: str | None = None) -> str:
     return _serializer.dumps(data, salt=salt)
 
 
-def decode_url_safe_token(token: str, salt: str | None = None, expiry: timedelta | None = None) -> dict | None:
+def decode_url_safe_token(
+    token: str, salt: str | None = None, expiry: timedelta | None = None
+) -> dict | None:
     try:
         return _serializer.loads(
             token,

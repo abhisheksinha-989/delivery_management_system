@@ -3,9 +3,11 @@ from enum import Enum
 from uuid import UUID, uuid4
 
 from pydantic import EmailStr
-from sqlalchemy import ARRAY, INTEGER
+from sqlalchemy import ARRAY, INTEGER, CheckConstraint, DateTime
 from sqlalchemy.dialects import postgresql
 from sqlmodel import Column, Field, Relationship, SQLModel
+
+from app.utils import utcnow
 
 
 class ShipmentStatus(str, Enum):
@@ -16,28 +18,34 @@ class ShipmentStatus(str, Enum):
     cancelled = "cancelled"
 
 
+def _created_at():
+    return Field(
+        default_factory=utcnow,
+        sa_column=Column(postgresql.TIMESTAMP(timezone=True)),
+    )
+
+
+def _id():
+    return Field(default_factory=uuid4, sa_column=Column(postgresql.UUID, primary_key=True))
+
+
 class Shipment(SQLModel, table=True):
     __tablename__ = "shipment"  # pyright: ignore[reportAssignmentType]
 
-    id: UUID = Field(
-        default_factory=uuid4,
-        sa_column=Column(postgresql.UUID, primary_key=True),
-    )
-    created_at: datetime = Field(
-        default_factory=datetime.now,
-        sa_column=Column(postgresql.TIMESTAMP),
-    )
+    id: UUID = _id()
+    created_at: datetime = _created_at()
 
     client_contact_email: EmailStr
-    client_contact_phone: str | None
+    client_contact_phone: str | None = Field(default=None, max_length=15)
 
     content: str
     weight: float = Field(le=25)
     destination: int
-    estimated_delivery: datetime | None
+    estimated_delivery: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
     timeline: list["ShipmentEvent"] = Relationship(
         back_populates="shipment",
+        cascade_delete=True,
         sa_relationship_kwargs={"lazy": "selectin", "order_by": "ShipmentEvent.created_at"},
     )
 
@@ -55,31 +63,26 @@ class Shipment(SQLModel, table=True):
 
     review: "Review" = Relationship(
         back_populates="shipment",
+        cascade_delete=True,
         sa_relationship_kwargs={"lazy": "selectin", "uselist": False},
     )
 
     @property
     def status(self):
-        return self.timeline[-1].status if len(self.timeline) > 0 else None
+        return self.timeline[-1].status if self.timeline else None
 
 
 class ShipmentEvent(SQLModel, table=True):
     __tablename__ = "shipment_event"  # pyright: ignore[reportAssignmentType]
 
-    id: UUID = Field(
-        default_factory=uuid4,
-        sa_column=Column(postgresql.UUID, primary_key=True),
-    )
-    created_at: datetime = Field(
-        default_factory=datetime.now,
-        sa_column=Column(postgresql.TIMESTAMP),
-    )
+    id: UUID = _id()
+    created_at: datetime = _created_at()
 
     location: int
     status: ShipmentStatus
     description: str | None = Field(default=None)
 
-    shipment_id: UUID = Field(foreign_key="shipment.id")
+    shipment_id: UUID = Field(foreign_key="shipment.id", ondelete="CASCADE")
     shipment: Shipment = Relationship(
         back_populates="timeline",
         sa_relationship_kwargs={"lazy": "selectin"},
@@ -88,7 +91,7 @@ class ShipmentEvent(SQLModel, table=True):
 
 class User(SQLModel):
     name: str
-    email: EmailStr
+    email: EmailStr = Field(unique=True)
     email_verified: bool = Field(default=False)
     password_hash: str = Field(exclude=True)
 
@@ -96,14 +99,8 @@ class User(SQLModel):
 class Seller(User, table=True):
     __tablename__ = "seller"  # pyright: ignore[reportAssignmentType]
 
-    id: UUID = Field(
-        default_factory=uuid4,
-        sa_column=Column(postgresql.UUID, primary_key=True),
-    )
-    created_at: datetime = Field(
-        default_factory=datetime.now,
-        sa_column=Column(postgresql.TIMESTAMP),
-    )
+    id: UUID = _id()
+    created_at: datetime = _created_at()
 
     address: str | None = Field(default=None)
     zip_code: int | None = Field(default=None)
@@ -117,18 +114,10 @@ class Seller(User, table=True):
 class DeliveryPartner(User, table=True):
     __tablename__ = "delivery_partner"  # pyright: ignore[reportAssignmentType]
 
-    id: UUID = Field(
-        default_factory=uuid4,
-        sa_column=Column(postgresql.UUID, primary_key=True),
-    )
-    created_at: datetime = Field(
-        default_factory=datetime.now,
-        sa_column=Column(postgresql.TIMESTAMP),
-    )
+    id: UUID = _id()
+    created_at: datetime = _created_at()
 
-    serviceable_zip_codes: list[int] = Field(
-        sa_column=Column(ARRAY(INTEGER)),
-    )
+    serviceable_zip_codes: list[int] = Field(sa_column=Column(ARRAY(INTEGER)))
     max_handling_capacity: int
 
     shipments: list[Shipment] = Relationship(
@@ -141,8 +130,7 @@ class DeliveryPartner(User, table=True):
         return [
             shipment
             for shipment in self.shipments
-            if shipment.status
-            not in (ShipmentStatus.delivered, ShipmentStatus.cancelled)
+            if shipment.status not in (ShipmentStatus.delivered, ShipmentStatus.cancelled)
         ]
 
     @property
@@ -152,20 +140,15 @@ class DeliveryPartner(User, table=True):
 
 class Review(SQLModel, table=True):
     __tablename__ = "review"  # pyright: ignore[reportAssignmentType]
+    __table_args__ = (CheckConstraint("rating BETWEEN 1 AND 5", name="review_rating_check"),)
 
-    id: UUID = Field(
-        default_factory=uuid4,
-        sa_column=Column(postgresql.UUID, primary_key=True),
-    )
-    created_at: datetime = Field(
-        default_factory=datetime.now,
-        sa_column=Column(postgresql.TIMESTAMP),
-    )
+    id: UUID = _id()
+    created_at: datetime = _created_at()
 
     rating: int = Field(ge=1, le=5)
     comment: str | None = Field(default=None)
 
-    shipment_id: UUID = Field(foreign_key="shipment.id")
+    shipment_id: UUID = Field(foreign_key="shipment.id", ondelete="CASCADE", unique=True)
     shipment: Shipment = Relationship(
         back_populates="review",
         sa_relationship_kwargs={"lazy": "selectin"},

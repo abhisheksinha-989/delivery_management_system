@@ -1,6 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 _base_config = SettingsConfigDict(
     env_file="./.env",
     env_ignore_empty=True,
@@ -11,6 +10,7 @@ _base_config = SettingsConfigDict(
 class AppSettings(BaseSettings):
     APP_NAME: str = "Fastship"
     APP_DOMAIN: str = "localhost:8000"
+    DISPLAY_TIMEZONE: str = "Asia/Kolkata"
 
     model_config = _base_config
 
@@ -32,6 +32,9 @@ class DatabaseSettings(BaseSettings):
     def POSTGRES_URL(self):
         return f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
 
+    def REDIS_URL(self, db):
+        return f"redis://:{self.REDIS_PASSWORD or ''}@{self.REDIS_HOST}:{self.REDIS_PORT}/{db}"
+
 
 class SecuritySettings(BaseSettings):
     JWT_SECRET: str
@@ -51,7 +54,7 @@ class NotificationSettings(BaseSettings):
     MAIL_SSL_TLS: bool = False
     USE_CREDENTIALS: bool = True
     VALIDATE_CERTS: bool = True
-    
+
     TELEGRAM_BOT_TOKEN: str
     TELEGRAM_CHAT_ID: str
 
