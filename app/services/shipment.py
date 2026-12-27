@@ -5,9 +5,16 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.shipment import ShipmentCreate, ShipmentUpdate
-from app.database.models import DeliveryPartner, Seller, Shipment, ShipmentStatus
+from app.database.models import (
+    DeliveryPartner,
+    Review,
+    Seller,
+    Shipment,
+    ShipmentStatus,
+)
 from app.database.redis import get_shipment_verification_code
 from app.services.shipment_event import ShipmentEventService
+from app.utils import decode_url_safe_token
 
 from .base import BaseService
 from .delivery_partner import DeliveryPartnerService
@@ -107,12 +114,39 @@ class ShipmentService(BaseService[Shipment]):
             exclude_none=True,
             exclude={"estimated_delivery", "verification_code"},
         )
-        
+
         if event_data:
             event = await self.event_service.add(shipment=shipment, **event_data)
             shipment.timeline.append(event)
 
         return await self._update(shipment)
+
+    # Submit a review for a shipment
+    async def rate(self, token: str, rating: int, comment: str | None) -> None:
+        token_data = decode_url_safe_token(token, salt="review")
+
+        if not token_data:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authorized",
+            )
+
+        shipment = await self._get_or_404(UUID(token_data["id"]))
+
+        if shipment.review is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Review already submitted",
+            )
+
+        self.session.add(
+            Review(
+                rating=rating,
+                comment=comment or None,
+                shipment_id=shipment.id,
+            )
+        )
+        await self.session.commit()
 
     # Cancel a shipment
     async def cancel(self, id: UUID, seller: Seller) -> Shipment:

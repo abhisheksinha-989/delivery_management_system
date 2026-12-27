@@ -1,12 +1,14 @@
 from random import randint
-
+from typing import Any
 from fastapi import BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import app_settings
 from app.database.models import Shipment, ShipmentEvent, ShipmentStatus
 from app.database.redis import add_shipment_verification_code
 from app.services.base import BaseService
 from app.services.notification import NotificationService
+from app.utils import generate_url_safe_token
 
 
 class ShipmentEventService(BaseService[ShipmentEvent]):
@@ -21,6 +23,8 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
         status: ShipmentStatus | None = None,
         description: str | None = None,
     ) -> ShipmentEvent:
+        status_given = status is not None  # new line
+
         if location is None or status is None:
             last_event = await self.get_latest_event(shipment)
 
@@ -35,7 +39,8 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
             shipment_id=shipment.id,
         )
 
-        await self._notify(shipment, status)
+        if status_given:  # changed
+            await self._notify(shipment, status)
 
         return await self._add(new_event)
 
@@ -46,21 +51,21 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
         match status:
             case ShipmentStatus.placed:
                 return "assigned delivery partner"
-            
+
             case ShipmentStatus.out_for_delivery:
                 return "shipment out for delivery"
-            
+
             case ShipmentStatus.delivered:
                 return "successfully delivered"
-            
+
             case ShipmentStatus.cancelled:
                 return "cancelled by seller"
-            
+
             case _:  # ShipmentStatus.in_transit
                 return f"scanned at {location}"
 
     async def _notify(self, shipment: Shipment, status: ShipmentStatus):
-        context = {}
+        context: dict[str, Any] = {}
 
         match status:
             case ShipmentStatus.placed:
@@ -69,11 +74,11 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
                 context["seller"] = shipment.seller.name
                 context["partner"] = shipment.delivery_partner.name
                 template_name = "mail_placed.html"
-                
+
             case ShipmentStatus.out_for_delivery:
                 subject = "Your Order is Arriving Soon 🛵"
                 template_name = "mail_out_for_delivery.html"
-                
+
                 code = randint(100_000, 999_999)
                 await add_shipment_verification_code(shipment.id, code)
 
@@ -84,16 +89,22 @@ class ShipmentEventService(BaseService[ShipmentEvent]):
                     )
                 else:
                     context["verification_code"] = code
-                    
-                
+
             case ShipmentStatus.delivered:
                 subject = "Your Order is Delivered ✅"
                 context["seller"] = shipment.seller.name
+                token = generate_url_safe_token(
+                    {"id": str(shipment.id)}, salt="review"
+                )
+                context["review_url"] = (
+                    f"http://{app_settings.APP_DOMAIN}/shipment/review?token={token}"
+                )
                 template_name = "mail_delivered.html"
-                
+
             case ShipmentStatus.cancelled:
                 subject = "Your Order is Cancelled ❌"
                 template_name = "mail_cancelled.html"
+
             case _:  # no email for in_transit
                 return
 

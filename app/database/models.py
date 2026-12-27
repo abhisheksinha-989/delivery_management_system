@@ -29,7 +29,7 @@ class Shipment(SQLModel, table=True):
     )
 
     client_contact_email: EmailStr
-    client_contact_phone: str | None 
+    client_contact_phone: str | None
 
     content: str
     weight: float = Field(le=25)
@@ -51,6 +51,11 @@ class Shipment(SQLModel, table=True):
     delivery_partner: "DeliveryPartner" = Relationship(
         back_populates="shipments",
         sa_relationship_kwargs={"lazy": "selectin"},
+    )
+
+    review: "Review" = Relationship(
+        back_populates="shipment",
+        sa_relationship_kwargs={"lazy": "selectin", "uselist": False},
     )
 
     @property
@@ -143,3 +148,25 @@ class DeliveryPartner(User, table=True):
     @property
     def current_handling_capacity(self):
         return self.max_handling_capacity - len(self.active_shipments)
+
+
+class Review(SQLModel, table=True):
+    __tablename__ = "review"  # pyright: ignore[reportAssignmentType]
+
+    id: UUID = Field(
+        default_factory=uuid4,
+        sa_column=Column(postgresql.UUID, primary_key=True),
+    )
+    created_at: datetime = Field(
+        default_factory=datetime.now,
+        sa_column=Column(postgresql.TIMESTAMP),
+    )
+
+    rating: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None)
+
+    shipment_id: UUID = Field(foreign_key="shipment.id")
+    shipment: Shipment = Relationship(
+        back_populates="review",
+        sa_relationship_kwargs={"lazy": "selectin"},
+    )

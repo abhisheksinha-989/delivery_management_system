@@ -1,10 +1,11 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException,Request, status
+from fastapi import APIRouter, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-#from h11 import Request
 
+from app.config import app_settings
 from app.utils import TEMPLATE_DIR
 
 from ..dependencies import DeliveryPartnerDep, SellerDep, ShipmentServiceDep
@@ -13,6 +14,7 @@ from ..schemas.shipment import ShipmentCreate, ShipmentRead, ShipmentUpdate
 router = APIRouter(prefix="/shipment", tags=["Shipment"])
 
 templates = Jinja2Templates(TEMPLATE_DIR)
+
 
 ### Read a shipment by id
 @router.get("/", response_model=ShipmentRead)
@@ -27,12 +29,13 @@ async def get_shipment(id: UUID, service: ShipmentServiceDep):
 
     return shipment
 
-# Tracking details
+
+### Tracking details
 @router.get("/track", response_class=HTMLResponse, include_in_schema=False)
 async def get_tracking(request: Request, id: UUID, service: ShipmentServiceDep):
     shipment = await service.get(id)
 
-    if shipment is None:  # fixes all the Optional warnings
+    if shipment is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Given id doesn't exist!",
@@ -97,3 +100,27 @@ async def cancel_shipment(
     service: ShipmentServiceDep,
 ):
     return await service.cancel(id, seller)
+
+
+### Review form page
+@router.get("/review", response_class=HTMLResponse, include_in_schema=False)
+async def submit_review_page(request: Request, token: str):
+    return templates.TemplateResponse(
+        request=request,
+        name="review.html",
+        context={
+            "review_url": f"http://{app_settings.APP_DOMAIN}/shipment/review?token={token}"
+        },
+    )
+
+
+### Submit a review for a shipment
+@router.post("/review")
+async def submit_review(
+    token: str,
+    rating: Annotated[int, Form(ge=1, le=5)],
+    service: ShipmentServiceDep,
+    comment: Annotated[str | None, Form()] = None,
+):
+    await service.rate(token, rating, comment)
+    return {"detail": "Review submitted"}
