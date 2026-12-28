@@ -13,6 +13,8 @@ from app.database.models import (
     Seller,
     Shipment,
     ShipmentStatus,
+    Tag,
+    TagName,
 )
 from app.database.redis import (
     MAX_CODE_ATTEMPTS,
@@ -81,7 +83,15 @@ class ShipmentService(BaseService[Shipment]):
 
         return shipment
 
-    def _check_transition(self, current: ShipmentStatus, new: ShipmentStatus | None):
+    def _check_transition(
+        self, current: ShipmentStatus | None, new: ShipmentStatus | None
+    ):
+        if current is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Shipment has no status history",
+            )
+
         if not TRANSITIONS[current] or (new and new not in TRANSITIONS[current]):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -173,6 +183,45 @@ class ShipmentService(BaseService[Shipment]):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Wrong or expired verification code",
             )
+
+    async def _get_tag(self, tag_name: TagName) -> Tag:
+        tag = await tag_name.tag(self.session)
+
+        if tag is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tag not found",
+            )
+
+        return tag
+
+    async def add_tag(self, id: UUID, tag_name: TagName, seller: Seller) -> Shipment:
+        shipment = await self._get_or_404(id, lock=True)
+
+        if shipment.seller_id != seller.id:
+            raise _forbidden()
+
+        tag = await self._get_tag(tag_name)
+        if tag not in shipment.tags:
+            shipment.tags.append(tag)
+
+        return await self._update(shipment)
+
+    async def remove_tag(self, id: UUID, tag_name: TagName, seller: Seller) -> Shipment:
+        shipment = await self._get_or_404(id, lock=True)
+
+        if shipment.seller_id != seller.id:
+            raise _forbidden()
+
+        tag = await self._get_tag(tag_name)
+        if tag not in shipment.tags:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tag doesn't exist on shipment",
+            )
+
+        shipment.tags.remove(tag)
+        return await self._update(shipment)
 
     async def rate(self, token: str, rating: int, comment: str | None) -> None:
         token_data = decode_url_safe_token(token, salt="review", expiry=timedelta(days=30))

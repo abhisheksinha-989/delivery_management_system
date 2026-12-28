@@ -1,6 +1,8 @@
 from secrets import randbelow
 from typing import Any
 
+from fastapi import HTTPException
+
 from app.config import app_settings
 from app.database.models import Shipment, ShipmentEvent, ShipmentStatus
 from app.database.redis import add_shipment_verification_code
@@ -23,6 +25,9 @@ class ShipmentEventService:
 
         if location is None:
             location = last.location if last else shipment.seller.zip_code
+
+        if location is None:
+            raise HTTPException(status_code=400, detail="Seller has no zip code")
 
         return ShipmentEvent(
             location=location,

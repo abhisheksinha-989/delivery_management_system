@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, EmailStr, Field
 
-from app.database.models import ShipmentEvent, ShipmentStatus
+from app.database.models import ShipmentEvent, ShipmentStatus, Tag, TagName
 
 
 class BaseShipment(BaseModel):
@@ -11,11 +11,15 @@ class BaseShipment(BaseModel):
     weight: float = Field(gt=0, le=25)
     destination: int
 
+class TagRead(BaseModel):
+    name: TagName
+    instruction: str
 
 class ShipmentRead(BaseShipment):
     id: UUID
     timeline: list[ShipmentEvent]
     estimated_delivery: datetime | None
+    tags: list[Tag]
 
 
 class ShipmentCreate(BaseShipment):

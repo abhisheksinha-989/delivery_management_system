@@ -44,7 +44,7 @@ async def count_code_attempt(id: UUID) -> int:
 
 async def is_valid_verification_code(id: UUID, code: int) -> bool:
     saved = await _shipment_verification_codes.get(f"code:{id}")
-    return saved is not None and compare_digest(saved, str(code))
+    return isinstance(saved, str) and compare_digest(saved, str(code))
 
 
 async def delete_shipment_verification_code(id: UUID):

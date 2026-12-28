@@ -1,14 +1,33 @@
 from datetime import datetime
 from enum import Enum
 from uuid import UUID, uuid4
+import uuid
 
 from pydantic import EmailStr
+from rich import table
 from sqlalchemy import ARRAY, INTEGER, CheckConstraint, DateTime
 from sqlalchemy.dialects import postgresql
-from sqlmodel import Column, Field, Relationship, SQLModel
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import Column, Field, Relationship, SQLModel, select
 
 from app.utils import utcnow
 
+class TagName(str, Enum):
+    EXPRESS = "express"
+    STANDARD = "standard"
+    FRAGILE = "fragile"
+    HEAVY = "heavy"
+    INTERNATIONAL = "international"
+    DOMESTIC ="domestic"
+    TEMPERATURE_CONTROLLED = "temperature_controlled"
+    GIFT = "gift"
+    RETURN = "return"
+    DOCUMENTS = "documents"
+    
+    async def tag(self, session: AsyncSession):
+        return await session.scalar(
+            select(Tag).where(Tag.name == self.value)
+        )
 
 class ShipmentStatus(str, Enum):
     placed = "placed"
@@ -28,6 +47,37 @@ def _created_at():
 def _id():
     return Field(default_factory=uuid4, sa_column=Column(postgresql.UUID, primary_key=True))
 
+    
+class ShipmentTag(SQLModel, table=True):
+    __tablename__="shipment_tag" # pyright: ignore[reportAssignmentType]
+    
+    shipment_id: UUID = Field(
+        foreign_key="shipment.id",
+        primary_key=True,
+    )
+    tag_id: UUID = Field(
+        foreign_key="tag.id",
+        primary_key=True,
+    )
+
+class Tag(SQLModel, table=True):
+    __tablename__="tag"  # pyright: ignore[reportAssignmentType]
+    
+    id: UUID = Field(
+        sa_column=Column(
+            postgresql.UUID,
+            default=uuid4,
+            primary_key=True,
+        )
+    )
+    name: TagName
+    instruction: str
+    
+    shipments: list["Shipment"] = Relationship(
+        back_populates="tags",
+        link_model=ShipmentTag,
+        sa_relationship_kwargs={"lazy": "immediate"},
+    )
 
 class Shipment(SQLModel, table=True):
     __tablename__ = "shipment"  # pyright: ignore[reportAssignmentType]
@@ -65,6 +115,12 @@ class Shipment(SQLModel, table=True):
         back_populates="shipment",
         cascade_delete=True,
         sa_relationship_kwargs={"lazy": "selectin", "uselist": False},
+    )
+
+    tags: list[Tag] = Relationship(
+        back_populates="shipments",
+        link_model=ShipmentTag,
+        sa_relationship_kwargs={"lazy": "immediate"},
     )
 
     @property

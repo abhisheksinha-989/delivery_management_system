@@ -5,11 +5,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from requests import Session
 
 from app.config import app_settings
+from app.database.models import TagName
 from app.utils import TEMPLATE_DIR
 
-from ..dependencies import DeliveryPartnerDep, SellerDep, ShipmentServiceDep, UserDep
+from ..dependencies import DeliveryPartnerDep, SellerDep, SessionDep, ShipmentServiceDep, UserDep
 from ..schemas.shipment import ShipmentCreate, ShipmentRead, ShipmentUpdate
 
 router = APIRouter(prefix="/shipment", tags=["Shipment"])
@@ -39,7 +41,8 @@ async def get_tracking(request: Request, id: UUID, service: ShipmentServiceDep):
     context["status"] = shipment.status
     context["partner"] = shipment.delivery_partner.name
     context["created_at"] = shipment.created_at.astimezone(zone)
-    context["estimated_delivery"] = shipment.estimated_delivery.astimezone(zone)
+    eta = shipment.estimated_delivery
+    context["estimated_delivery"] = eta.astimezone(zone) if eta else None
     context["timeline"] = [
         {
             "status": event.status,
@@ -77,6 +80,37 @@ async def update_shipment(
 
     return await service.update(id, shipment_update, partner)
 
+## Get all shipments with a tag
+@router.get("/tagged",response_model=list[ShipmentRead])
+async def get_shipments_with_tag(
+    tag_name: TagName,
+    session: SessionDep,
+):
+    tag = await tag_name.tag(session)
+    return tag.shipments
+    
+
+## Add a tag to a shipment
+@router.get("/tag", response_model=ShipmentRead)
+async def add_tag_to_shipment(
+    id: UUID,
+    tag: TagName,
+    seller: SellerDep,
+    service: ShipmentServiceDep,
+):
+    return await service.add_tag(id, tag, seller)
+
+
+## Remove a tag from a shipment
+@router.delete("/tag", response_model=ShipmentRead)
+async def remove_tag_from_shipment(
+    id: UUID,
+    tag: TagName,
+    seller: SellerDep,
+    service: ShipmentServiceDep,
+):
+    return await service.remove_tag(id, tag, seller)
+
 
 @router.delete("/")
 async def delete_shipment(
@@ -102,7 +136,6 @@ async def submit_review_page(request: Request, token: str):
             "review_url": f"http://{app_settings.APP_DOMAIN}/shipment/review?token={token}"
         },
     )
-
 
 @router.post("/review")
 async def submit_review(
