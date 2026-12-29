@@ -1,5 +1,9 @@
+import logging
+
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 
 class FastShipError(Exception):
@@ -111,12 +115,17 @@ def add_exception_handlers(app: FastAPI):
     # registering the base class also covers every subclass
     @app.exception_handler(FastShipError)
     def fastship_error_handler(request: Request, exception: FastShipError):
+        # path only, the query string can carry tokens
+        logger.warning(
+            "%s on %s %s", type(exception).__name__, request.method, request.url.path
+        )
         return JSONResponse(
             status_code=exception.status,
             # custom message if one was passed, else the docstring
             content={"detail": str(exception) or type(exception).__doc__},
         )
 
+    # uvicorn already prints the traceback, we just hide it from the client
     @app.exception_handler(status.HTTP_500_INTERNAL_SERVER_ERROR)
     def internal_server_error_handler(request: Request, exception: Exception):
         return JSONResponse(

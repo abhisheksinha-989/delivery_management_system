@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from typing import TypeVar
 from uuid import UUID
@@ -27,12 +28,16 @@ from app.worker.tasks import send_email_with_template
 
 from .base import BaseService
 
+logger = logging.getLogger(__name__)
+
 UserT = TypeVar("UserT", Seller, DeliveryPartner)
 
 password_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 class UserService(BaseService[UserT]):
+    """Signup, login and password stuff, same for sellers and partners."""
+
     role: str  # "seller" or "partner", also the router prefix
 
     def __init__(self, model: type[UserT], session: AsyncSession):
@@ -53,6 +58,7 @@ class UserService(BaseService[UserT]):
             await self.session.rollback()
             raise EmailAlreadyRegistered()
 
+        logger.info("New %s signed up: %s", self.role, user.id)
         self._send_verification_email(user)
         return user
 
@@ -71,6 +77,7 @@ class UserService(BaseService[UserT]):
 
         user.email_verified = True
         await self._update(user)
+        logger.info("%s %s verified their email", self.role, user.id)
 
     async def _get_by_email(self, email: str) -> UserT | None:
         return await self.session.scalar(
@@ -86,6 +93,7 @@ class UserService(BaseService[UserT]):
         if not user.email_verified:
             raise EmailNotVerified()
 
+        logger.info("%s %s logged in", self.role, user.id)
         return generate_access_token(
             data={
                 "user": {"name": user.name, "id": str(user.id)},
@@ -117,22 +125,26 @@ class UserService(BaseService[UserT]):
             },
             template_name="mail_password_reset.html",
         )
+        logger.info("Password reset requested for %s %s", self.role, user.id)
 
     async def reset_password(self, token: str, password: str) -> bool:
         token_data = decode_url_safe_token(
             token, salt=f"reset-{self.role}", expiry=timedelta(days=1)
         )
         if not token_data:
+            logger.warning("Bad or expired %s reset link", self.role)
             return False
 
         user = await self._get(UUID(token_data["id"]))
 
         # the link works once: the fingerprint changes with the password
         if user is None or token_data["pv"] != password_fingerprint(user.password_hash):
+            logger.warning("Used or stale %s reset link", self.role)
             return False
 
         user.password_hash = password_context.hash(password)
         await self._update(user)
+        logger.info("Password changed for %s %s", self.role, user.id)
         return True
 
     def _send_verification_email(self, user: UserT) -> None:

@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from uuid import UUID
 
@@ -41,6 +42,8 @@ from app.utils import decode_url_safe_token, utcnow
 from .base import BaseService
 from .delivery_partner import DeliveryPartnerService
 
+logger = logging.getLogger(__name__)
+
 S = ShipmentStatus
 
 # current status -> statuses it may move to
@@ -71,6 +74,7 @@ class ShipmentService(BaseService[Shipment]):
     async def _get_or_404(self, id: UUID, lock: bool = False) -> Shipment:
         statement = select(Shipment).where(col(Shipment.id) == id)
 
+        # lock the row when we're about to change it
         if lock:
             statement = statement.with_for_update().execution_options(populate_existing=True)
 
@@ -78,6 +82,15 @@ class ShipmentService(BaseService[Shipment]):
 
         if shipment is None:
             raise EntityNotFound("Shipment not found")
+
+        return shipment
+
+    async def _get_for_seller(self, id: UUID, seller: Seller) -> Shipment:
+        # locked, since every caller goes on to modify it
+        shipment = await self._get_or_404(id, lock=True)
+
+        if shipment.seller_id != seller.id:
+            raise ClientNotAuthorized()
 
         return shipment
 
@@ -106,6 +119,7 @@ class ShipmentService(BaseService[Shipment]):
         if current is None:
             raise InvalidStatusTransition("Shipment has no status history")
 
+        # delivered and cancelled are final, not even a location update
         if not TRANSITIONS[current] or (new and new not in TRANSITIONS[current]):
             raise InvalidStatusTransition(
                 f"Cannot change a {current.value} shipment"
@@ -134,6 +148,7 @@ class ShipmentService(BaseService[Shipment]):
 
         # shipment and first event are saved together
         shipment = await self._add(shipment)
+        logger.info("Shipment %s placed, partner %s", shipment.id, shipment.delivery_partner_id)
         await self.event_service.notify(shipment, S.placed)
 
         return shipment
@@ -158,6 +173,7 @@ class ShipmentService(BaseService[Shipment]):
         if shipment_update.estimated_delivery:
             shipment.estimated_delivery = shipment_update.estimated_delivery
 
+        # these two aren't columns on the event
         event_data = shipment_update.model_dump(
             exclude_none=True,
             exclude={"estimated_delivery", "verification_code"},
@@ -166,6 +182,7 @@ class ShipmentService(BaseService[Shipment]):
             shipment.timeline.append(self.event_service.create(shipment, **event_data))
 
         await self.session.commit()
+        logger.info("Shipment %s updated, status %s", shipment.id, shipment.status.value)
 
         if new_status == S.delivered:
             await delete_shipment_verification_code(shipment.id)
@@ -180,6 +197,7 @@ class ShipmentService(BaseService[Shipment]):
             raise VerificationCodeRequired()
 
         if await count_code_attempt(id) > MAX_CODE_ATTEMPTS:
+            logger.warning("Too many code attempts on shipment %s", id)
             raise TooManyAttempts()
 
         if not await is_valid_verification_code(id, code):
@@ -194,10 +212,7 @@ class ShipmentService(BaseService[Shipment]):
         return tag
 
     async def add_tag(self, id: UUID, tag_name: TagName, seller: Seller) -> Shipment:
-        shipment = await self._get_or_404(id, lock=True)
-
-        if shipment.seller_id != seller.id:
-            raise ClientNotAuthorized()
+        shipment = await self._get_for_seller(id, seller)
 
         tag = await self._get_tag(tag_name)
         if tag not in shipment.tags:
@@ -206,10 +221,7 @@ class ShipmentService(BaseService[Shipment]):
         return await self._update(shipment)
 
     async def remove_tag(self, id: UUID, tag_name: TagName, seller: Seller) -> Shipment:
-        shipment = await self._get_or_404(id, lock=True)
-
-        if shipment.seller_id != seller.id:
-            raise ClientNotAuthorized()
+        shipment = await self._get_for_seller(id, seller)
 
         tag = await self._get_tag(tag_name)
         if tag not in shipment.tags:
@@ -229,7 +241,9 @@ class ShipmentService(BaseService[Shipment]):
         if shipment.status != S.delivered:
             raise ShipmentNotDelivered()
 
-        self.session.add(Review(rating=rating, comment=comment or None, shipment_id=shipment.id))
+        # grab the id now, rollback expires the object
+        shipment_id = shipment.id
+        self.session.add(Review(rating=rating, comment=comment or None, shipment_id=shipment_id))
 
         try:
             await self.session.commit()
@@ -237,15 +251,15 @@ class ShipmentService(BaseService[Shipment]):
             await self.session.rollback()
             raise ReviewAlreadySubmitted()
 
-    async def cancel(self, id: UUID, seller: Seller) -> Shipment:
-        shipment = await self._get_or_404(id, lock=True)
+        logger.info("Shipment %s rated %s/5", shipment_id, rating)
 
-        if shipment.seller_id != seller.id:
-            raise ClientNotAuthorized()
+    async def cancel(self, id: UUID, seller: Seller) -> Shipment:
+        shipment = await self._get_for_seller(id, seller)
 
         self._check_transition(shipment.status, S.cancelled)
         shipment.timeline.append(self.event_service.create(shipment, status=S.cancelled))
         await self.session.commit()
+        logger.info("Shipment %s cancelled", shipment.id)
 
         await delete_shipment_verification_code(shipment.id)
         await self.event_service.notify(shipment, S.cancelled)
@@ -253,10 +267,8 @@ class ShipmentService(BaseService[Shipment]):
         return shipment
 
     async def delete(self, id: UUID, seller: Seller) -> None:
-        shipment = await self._get_or_404(id, lock=True)
-
-        if shipment.seller_id != seller.id:
-            raise ClientNotAuthorized()
+        shipment = await self._get_for_seller(id, seller)
 
         await self._delete(shipment)
         await delete_shipment_verification_code(id)
+        logger.info("Shipment %s deleted", id)

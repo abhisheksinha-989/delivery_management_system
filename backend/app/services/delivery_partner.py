@@ -1,3 +1,4 @@
+import logging
 from typing import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +9,8 @@ from app.core.exceptions import DeliveryPartnerCapacityExceeded, DeliveryPartner
 from app.database.models import DeliveryPartner
 
 from .user import UserService
+
+logger = logging.getLogger(__name__)
 
 
 class DeliveryPartnerService(UserService[DeliveryPartner]):
@@ -37,13 +40,18 @@ class DeliveryPartnerService(UserService[DeliveryPartner]):
         partners = await self.get_partners_for_assignment(destination)
 
         if not partners:
+            logger.warning("No partner covers zip %s", destination)
             raise DeliveryPartnerNotAvailable()
 
+        # first one with a free slot wins
         for partner in partners:
             if partner.current_handling_capacity > 0:
                 return partner
 
+        logger.warning("All partners for zip %s are full", destination)
         raise DeliveryPartnerCapacityExceeded()
 
     async def update(self, partner: DeliveryPartner):
-        return await self._update(partner)
+        partner = await self._update(partner)
+        logger.info("Partner %s updated their profile", partner.id)
+        return partner

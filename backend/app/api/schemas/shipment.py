@@ -3,17 +3,14 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, EmailStr, Field
 
-from app.database.models import ShipmentEvent, ShipmentStatus, Tag, TagName
+from app.database.models import ShipmentEvent, ShipmentStatus, Tag
 
 
 class BaseShipment(BaseModel):
     content: str
-    weight: float = Field(gt=0, le=25)
-    destination: int
+    weight: float = Field(gt=0, le=25)  # kg
+    destination: int  # zip code
 
-class TagRead(BaseModel):
-    name: TagName
-    instruction: str
 
 class ShipmentRead(BaseShipment):
     id: UUID
@@ -27,9 +24,10 @@ class ShipmentCreate(BaseShipment):
     client_contact_phone: str | None = Field(default=None, max_length=15)
 
 
+# everything optional, the partner sends only what changed
 class ShipmentUpdate(BaseModel):
-    location: int | None = Field(default=None)
-    status: ShipmentStatus | None = Field(default=None)
-    verification_code: int | None = Field(default=None)
-    description: str | None = Field(default=None)
-    estimated_delivery: AwareDatetime | None = Field(default=None)
+    location: int | None = None
+    status: ShipmentStatus | None = None
+    verification_code: int | None = None
+    description: str | None = None
+    estimated_delivery: AwareDatetime | None = None

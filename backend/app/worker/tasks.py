@@ -26,34 +26,19 @@ send_message = async_to_sync(fast_mail.send_message)
 app = Celery("api_tasks", broker=db_settings.REDIS_URL(9), backend=db_settings.REDIS_URL(9))
 
 
-def _to_recipients(emails: list[str]) -> list[NameEmail]:
-    return [NameEmail(name=email.split("@")[0], email=email) for email in emails]
-
-
-@app.task(rate_limit=MAIL_RATE_LIMIT)
-def send_mail(recipients: list[str], subject: str, body: str):
-    send_message(
-        MessageSchema(
-            recipients=_to_recipients(recipients),
-            subject=subject,
-            body=body,
-            subtype=MessageType.plain,
-        )
-    )
-    return "Message Sent!"
-
-
 @app.task(rate_limit=MAIL_RATE_LIMIT)
 def send_email_with_template(recipients: list[str], subject: str, context: dict, template_name: str):
     send_message(
         MessageSchema(
-            recipients=_to_recipients(recipients),
+            recipients=[NameEmail(name=e.split("@")[0], email=e) for e in recipients],
             subject=subject,
             template_body=context,
             subtype=MessageType.html,
         ),
         template_name=template_name,
     )
+    # template name is enough, no need to put customer emails in the logs
+    logger.info("Sent %s", template_name)
 
 
 @app.task
@@ -67,3 +52,5 @@ def send_telegram(text: str):
     if response.is_error:
         # don't log the URL, it contains the bot token
         logger.error("Telegram failed: %s %s", response.status_code, response.text)
+    else:
+        logger.info("Telegram message sent")

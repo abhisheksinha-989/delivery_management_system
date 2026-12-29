@@ -8,6 +8,8 @@ ModelT = TypeVar("ModelT", bound=SQLModel)
 
 
 class BaseService(Generic[ModelT]):
+    """Small CRUD helpers shared by the other services."""
+
     def __init__(self, model: type[ModelT], session: AsyncSession):
         self.model = model
         self.session = session
@@ -15,6 +17,7 @@ class BaseService(Generic[ModelT]):
     async def _get(self, id: UUID) -> ModelT | None:
         return await self.session.get(self.model, id)
 
+    # also used for updates, add() on a loaded object just saves it
     async def _add(self, entity: ModelT) -> ModelT:
         self.session.add(entity)
         await self.session.commit()
@@ -26,4 +29,4 @@ class BaseService(Generic[ModelT]):
 
     async def _delete(self, entity: ModelT) -> None:
         await self.session.delete(entity)
-        await self.session.commit()  # your version never committed
+        await self.session.commit()

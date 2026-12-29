@@ -1,3 +1,4 @@
+import logging
 from secrets import randbelow
 from typing import Any
 
@@ -7,6 +8,8 @@ from app.database.models import Shipment, ShipmentEvent, ShipmentStatus
 from app.database.redis import add_shipment_verification_code
 from app.utils import generate_url_safe_token
 from app.worker.tasks import send_email_with_template, send_telegram
+
+logger = logging.getLogger(__name__)
 
 
 class ShipmentEventService:
@@ -19,6 +22,7 @@ class ShipmentEventService:
         status: ShipmentStatus | None = None,
         description: str | None = None,
     ) -> ShipmentEvent:
+        # anything not passed in is carried over from the last event
         last = shipment.timeline[-1] if shipment.timeline else None
         status = status or (last.status if last else ShipmentStatus.placed)
 
@@ -96,3 +100,4 @@ class ShipmentEventService:
             context=context,
             template_name=template_name,
         )
+        logger.info("Queued %s mail for shipment %s", status.value, shipment.id)
