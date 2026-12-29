@@ -11,7 +11,7 @@ from app.core.exceptions import EntityNotFound, NothingToUpdate
 from app.database.models import TagName
 from app.utils import TEMPLATE_DIR
 
-from ..dependencies import DeliveryPartnerDep, SellerDep, SessionDep, ShipmentServiceDep, UserDep
+from ..dependencies import DeliveryPartnerDep, SellerDep, ShipmentServiceDep, UserDep
 from ..schemas.shipment import ShipmentCreate, ShipmentRead, ShipmentUpdate
 
 router = APIRouter(prefix="/shipment", tags=["Shipment"])
@@ -74,22 +74,15 @@ async def update_shipment(
 
     return await service.update(id, shipment_update, partner)
 
-## Get all shipments with a tag
-@router.get("/tagged",response_model=list[ShipmentRead])
-async def get_shipments_with_tag(
-    tag_name: TagName,
-    session: SessionDep,
-):
-    tag = await tag_name.tag(session)
 
-    if tag is None:
-        raise EntityNotFound("Tag not found")
-
-    return tag.shipments
+## Your own shipments with a tag
+@router.get("/tagged", response_model=list[ShipmentRead])
+async def get_shipments_with_tag(tag_name: TagName, user: UserDep, service: ShipmentServiceDep):
+    return await service.list_by_tag(tag_name, user)
 
 
 ## Add a tag to a shipment
-@router.get("/tag", response_model=ShipmentRead)
+@router.post("/tag", response_model=ShipmentRead)
 async def add_tag_to_shipment(
     id: UUID,
     tag: TagName,
@@ -134,6 +127,7 @@ async def submit_review_page(request: Request, token: str):
             "review_url": f"http://{app_settings.APP_DOMAIN}/shipment/review?token={token}"
         },
     )
+
 
 @router.post("/review")
 async def submit_review(

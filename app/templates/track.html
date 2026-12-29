@@ -191,7 +191,7 @@
                 </div>
                 <div class="detail">
                     <h4>Estimated Delivery</h4>
-                    <p>{{ estimated_delivery.strftime("%d-%m-%Y %H:%M") }}</p>
+                    <p>{{ estimated_delivery.strftime("%d-%m-%Y %H:%M") if estimated_delivery else "To be confirmed" }}</p>
                 </div>
             </div>
             <h4 style="margin-top: 20px;">Order History</h4>

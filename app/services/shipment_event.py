@@ -6,7 +6,7 @@ from app.core.exceptions import MissingZipCode
 from app.database.models import Shipment, ShipmentEvent, ShipmentStatus
 from app.database.redis import add_shipment_verification_code
 from app.utils import generate_url_safe_token
-from app.worker.tasks import send_email_with_template
+from app.worker.tasks import send_email_with_template, send_telegram
 
 
 class ShipmentEventService:
@@ -67,6 +67,12 @@ class ShipmentEventService:
                 code = 100_000 + randbelow(900_000)
                 await add_shipment_verification_code(shipment.id, code)
                 context["verification_code"] = code
+
+                # stand-in for SMS: goes to the one configured test chat
+                if shipment.client_contact_phone:
+                    send_telegram.delay(
+                        f"FastShip order #{shipment.id.hex[-10:]}: your delivery code is {code}"
+                    )
 
             case ShipmentStatus.delivered:
                 subject = "Your Order is Delivered ✅"

@@ -25,6 +25,7 @@ from app.database.models import (
     Seller,
     Shipment,
     ShipmentStatus,
+    ShipmentTag,
     Tag,
     TagName,
 )
@@ -81,7 +82,23 @@ class ShipmentService(BaseService[Shipment]):
         return shipment
 
     async def get_for_user(self, id: UUID, user: Seller | DeliveryPartner) -> Shipment:
-        return await self._get_or_404(id)
+        shipment = await self._get_or_404(id)
+        owner = shipment.seller_id if isinstance(user, Seller) else shipment.delivery_partner_id
+
+        if owner != user.id:
+            raise ClientNotAuthorized()
+
+        return shipment
+
+    async def list_by_tag(self, tag_name: TagName, user: Seller | DeliveryPartner):
+        owner = Shipment.seller_id if isinstance(user, Seller) else Shipment.delivery_partner_id
+        statement = (
+            select(Shipment)
+            .join(ShipmentTag)
+            .join(Tag)
+            .where(col(Tag.name) == tag_name, col(owner) == user.id)
+        )
+        return (await self.session.scalars(statement)).all()
 
     def _check_transition(
         self, current: ShipmentStatus | None, new: ShipmentStatus | None
