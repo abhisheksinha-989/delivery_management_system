@@ -1,9 +1,10 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import ClientNotAuthorized, InvalidToken
 from app.core.security import (
     oauth2_scheme_partner,
     oauth2_scheme_seller,
@@ -24,25 +25,14 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 _MODELS = {"seller": Seller, "partner": DeliveryPartner}
 
 
-def _unauthenticated() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or expired access token",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-
 async def _get_access_token(token: str, role: str | None = None) -> dict:
     data = decode_access_token(token)
 
     if data is None or data.get("role") not in _MODELS or await is_jti_blacklisted(data["jti"]):
-        raise _unauthenticated()
+        raise InvalidToken()
 
     if role and data["role"] != role:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"This action needs a {role} account",
-        )
+        raise ClientNotAuthorized(f"This action needs a {role} account")
 
     return data
 
@@ -51,7 +41,7 @@ async def _load_user(data: dict, session: AsyncSession):
     user = await session.get(_MODELS[data["role"]], UUID(data["user"]["id"]))
 
     if user is None or data.get("pv") != password_fingerprint(user.password_hash):
-        raise _unauthenticated()
+        raise InvalidToken()
 
     return user
 
@@ -90,7 +80,7 @@ async def get_current_user(
     token = seller_token or partner_token
 
     if not token:
-        raise _unauthenticated()
+        raise InvalidToken()
 
     return await _load_user(await _get_access_token(token), session)
 

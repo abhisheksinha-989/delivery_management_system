@@ -2,12 +2,12 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Form, HTTPException, Request, status
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from requests import Session
 
 from app.config import app_settings
+from app.core.exceptions import EntityNotFound, NothingToUpdate
 from app.database.models import TagName
 from app.utils import TEMPLATE_DIR
 
@@ -30,10 +30,7 @@ async def get_tracking(request: Request, id: UUID, service: ShipmentServiceDep):
     shipment = await service.get(id)
 
     if shipment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Given id doesn't exist!",
-        )
+        raise EntityNotFound("Given id doesn't exist!")
 
     zone = ZoneInfo(app_settings.DISPLAY_TIMEZONE)
 
@@ -73,10 +70,7 @@ async def update_shipment(
     service: ShipmentServiceDep,
 ):
     if not shipment_update.model_dump(exclude_none=True):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No data provided to update",
-        )
+        raise NothingToUpdate()
 
     return await service.update(id, shipment_update, partner)
 
@@ -87,8 +81,12 @@ async def get_shipments_with_tag(
     session: SessionDep,
 ):
     tag = await tag_name.tag(session)
+
+    if tag is None:
+        raise EntityNotFound("Tag not found")
+
     return tag.shipments
-    
+
 
 ## Add a tag to a shipment
 @router.get("/tag", response_model=ShipmentRead)

@@ -1,10 +1,10 @@
 from typing import Sequence
 
-from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import any_, col, select
 
 from app.api.schemas.delivery_partner import DeliveryPartnerCreate
+from app.core.exceptions import DeliveryPartnerCapacityExceeded, DeliveryPartnerNotAvailable
 from app.database.models import DeliveryPartner
 
 from .user import UserService
@@ -34,14 +34,16 @@ class DeliveryPartnerService(UserService[DeliveryPartner]):
         return (await self.session.scalars(statement)).all()
 
     async def assign_partner(self, destination: int) -> DeliveryPartner:
-        for partner in await self.get_partners_for_assignment(destination):
+        partners = await self.get_partners_for_assignment(destination)
+
+        if not partners:
+            raise DeliveryPartnerNotAvailable()
+
+        for partner in partners:
             if partner.current_handling_capacity > 0:
                 return partner
 
-        raise HTTPException(
-            status_code=status.HTTP_406_NOT_ACCEPTABLE,
-            detail="No delivery partner available",
-        )
+        raise DeliveryPartnerCapacityExceeded()
 
     async def update(self, partner: DeliveryPartner):
         return await self._update(partner)

@@ -2,7 +2,6 @@ from datetime import timedelta
 from typing import TypeVar
 from uuid import UUID
 
-from fastapi import HTTPException, status
 from passlib.context import CryptContext
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -10,6 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
 from app.config import app_settings
+from app.core.exceptions import (
+    BadCredentials,
+    EmailAlreadyRegistered,
+    EmailNotVerified,
+    EntityNotFound,
+    InvalidLinkToken,
+)
 from app.database.models import DeliveryPartner, Seller
 from app.utils import (
     decode_url_safe_token,
@@ -35,13 +41,9 @@ class UserService(BaseService[UserT]):
     async def _add_user(self, data: dict) -> UserT:
         fields = {k: v for k, v in data.items() if k != "password"}
         fields["email"] = fields["email"].lower()
-        duplicate = HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Email already registered",
-        )
 
         if await self._get_by_email(fields["email"]):
-            raise duplicate
+            raise EmailAlreadyRegistered()
 
         user = self.model(**fields, password_hash=password_context.hash(data["password"]))
 
@@ -49,7 +51,7 @@ class UserService(BaseService[UserT]):
             user = await self._add(user)
         except IntegrityError:  # two signups at the same moment
             await self.session.rollback()
-            raise duplicate
+            raise EmailAlreadyRegistered()
 
         self._send_verification_email(user)
         return user
@@ -60,15 +62,12 @@ class UserService(BaseService[UserT]):
         )
 
         if not token_data:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid or expired token",
-            )
+            raise InvalidLinkToken()
 
         user = await self._get(UUID(token_data["id"]))
 
         if user is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+            raise EntityNotFound("User not found")
 
         user.email_verified = True
         await self._update(user)
@@ -82,17 +81,10 @@ class UserService(BaseService[UserT]):
         user = await self._get_by_email(email)
 
         if user is None or not password_context.verify(password, user.password_hash):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Email or password is incorrect",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            raise BadCredentials()
 
         if not user.email_verified:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Email not verified",
-            )
+            raise EmailNotVerified()
 
         return generate_access_token(
             data={
